@@ -934,6 +934,45 @@ def test_cd_without_an_operand_enters_home(lexer, shell_world):
 
 
 @pytest.mark.parametrize(
+    ("command", "leads"),
+    [
+        ('MODE="$VALUE" cat', [True, False]),
+        ("MODE=$(true) cat", [True, False]),
+        ("MODE=1 cat", [True, False]),
+        # A quoted name makes the word the program, and a word after the program is an argument.
+        ('"MODE=$VALUE" cat', [False, False]),
+        ('cat MODE="$VALUE"', [False, False]),
+    ],
+)
+def test_an_assignment_before_the_command_word_leads_whether_or_not_its_value_resolves(
+    lexer, shell_world, command, leads
+):
+    _, repository = shell_world
+
+    words = lexer.lex(command, str(repository))[0]
+
+    assert [lexer.leads_as_assignment(word) for word in words] == leads
+
+
+@pytest.mark.parametrize("first", ['MODE="$VALUE" echo start', 'MODE="$VALUE"', "MODE=$(true)"])
+def test_an_assignment_whose_value_does_not_resolve_leaves_the_directory_known(lexer, shell_world, first):
+    _, repository = shell_world
+
+    words = lexer.lex(f"{first}\ncat notes", str(repository))[-1]
+
+    assert [(word.value, word.kind) for word in words] == [("cat", "command"), ("notes", "plain word")]
+
+
+@pytest.mark.parametrize("first", ['"$VALUE" start', 'HOME="$VALUE"', 'CDPATH="$VALUE" echo start'])
+def test_an_unknown_program_or_a_directory_variable_leaves_the_directory_unknown(lexer, shell_world, first):
+    _, repository = shell_world
+
+    words = lexer.lex(f"{first}\ncat notes", str(repository))[-1]
+
+    assert words[-1].kind == "unresolvable"
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "HOME=/x; cat ~/a",
