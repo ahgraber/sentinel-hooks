@@ -237,7 +237,7 @@ def program_name(value: str) -> str:
 
 def invocation(segment: list[Word], *, read_only: bool = False) -> list[Word]:
     """Find the program after assignments and supported execution wrappers."""
-    words = [word for word in segment if word.kind != "assignment"]
+    words = [word for word in segment if not shell_words.leads_as_assignment(word)]
     wrappers = READ_WRAPPERS if read_only else READ_WRAPPERS | {"env", "nice", "command", "exec", "nohup", "builtin"}
     name_of = os.path.basename if read_only else program_name
     while words and name_of(words[0].value) in wrappers:
@@ -557,7 +557,7 @@ def _keeps_here_document_as_data(segment: Segment) -> bool:
     with no assignment or wrapper before it, since either may pick another
     program; and its output does not go to another program.
     """
-    if segment.pipes_out or any(word.kind == "assignment" for word in segment):
+    if segment.pipes_out or any(shell_words.leads_as_assignment(word) for word in segment):
         return False
     words = [word for word in segment if not word.redirection]
     if not words or words[0].kind != "command":
@@ -786,7 +786,7 @@ def possible_commands(segment: list[Word]) -> list[list[Word]]:
     possible command, and so does the first word after those, which no option can take.
     A false match refuses or asks; a check that a match makes looser uses `invoked` alone.
     """
-    words = [word for word in segment if word.kind != "assignment"]
+    words = [word for word in segment if not shell_words.leads_as_assignment(word)]
     if not words or program_name(words[0].value) not in _COMMAND_RUNNERS:
         return []
     commands = []
@@ -803,7 +803,7 @@ def invoked(segment: list[Word]) -> list[Word]:
     """Return the program and its arguments, past privilege and execution wrappers in any order and nesting."""
     words = list(segment)
     while True:
-        words = _strip_privilege([word for word in words if word.kind != "assignment"])
+        words = _strip_privilege([word for word in words if not shell_words.leads_as_assignment(word)])
         # `command -v` and `command -V` name a program without running it.
         if shell_words.command_position(words) is None:
             return []

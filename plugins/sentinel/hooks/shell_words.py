@@ -57,6 +57,9 @@ class Word:
     redirection: str | None = None
     # Part of the word was quoted or escaped, so it is never a reserved word.
     quoted: bool = False
+    # The word is an assignment before the command word whose value does not
+    # resolve, so its kind is `unresolvable` and not `assignment`.
+    assigns: bool = False
 
 
 class Segment(list[Word]):
@@ -1125,10 +1128,19 @@ def _is_conditional_or_arithmetic(word: Word | _Token) -> bool:
     return not word.quoted and (word.value.startswith("((") or word.value[:3] in {"[[ ", "[[\t", "[[\n"})
 
 
+def leads_as_assignment(word: Word) -> bool:
+    """Return whether `word` is an assignment before the command word, whether or not its value resolves.
+
+    A reader that looks for the program a segment runs skips these words; one
+    that skipped only the `assignment` kind would take `NAME="$value"` as the program.
+    """
+    return word.kind == "assignment" or word.assigns
+
+
 def command_position(words: list[Word]) -> list[Word] | None:
     """Return the words from the command word on; `None` where `command -v` only looks one up."""
     index = 0
-    while index < len(words) and (words[index].kind == "assignment" or _reserved(words[index])):
+    while index < len(words) and (leads_as_assignment(words[index]) or _reserved(words[index])):
         index += 1
         if words[index - 1].value == "time" and index < len(words) and words[index].value == "-p":
             index += 1
@@ -1198,7 +1210,7 @@ def _leading_reserved(words: list[Word]) -> set[str]:
     """Return the reserved and loop words before a segment's command word."""
     leading = set()
     for word in words:
-        if word.kind == "assignment":
+        if leads_as_assignment(word):
             continue
         if not _reserved(word, _RESERVED | _LOOPS):
             break
@@ -1212,7 +1224,7 @@ def _negated(words: list[Word]) -> bool:
     for word in words:
         if _reserved(word, {"!"}):
             bangs += 1
-        elif word.kind != "assignment" and not _reserved(word):
+        elif not leads_as_assignment(word) and not _reserved(word):
             break
     return bangs % 2 == 1
 
@@ -1626,7 +1638,7 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
         assigns = not has_command and is_assignment(token.raw)
         is_command = not has_command and not assigns and redirect is None
         if produced is None:
-            segment.append(unresolvable(token))
+            segment.append(replace(unresolvable(token), assigns=assigns))
         else:
             for position, value in enumerate(produced):
                 kind: Kind
