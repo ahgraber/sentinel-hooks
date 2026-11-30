@@ -23,8 +23,8 @@ import tempfile
 
 REPO_ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / ".specs").is_dir())
 HOOKS_DIR = REPO_ROOT / "plugins" / "sentinel" / "hooks"
-# Variables a hook reads that point it at a developer's own harness setup, or
-# that a harness sets in the shell the suite runs from.
+# Variables a hook reads that point it at a developer's own harness setup or
+# user policy, or that a harness sets in the shell the suite runs from.
 HARNESS_VARIABLES = (
     "AI_HOOK_AGENT",
     "CDPATH",
@@ -33,6 +33,7 @@ HARNESS_VARIABLES = (
     "CODEX_HOME",
     "COPILOT_HOME",
     "PI_CODING_AGENT_DIR",
+    "XDG_CONFIG_HOME",
 )
 TEST_HOME_VARIABLE = "SENTINEL_TEST_HOME"
 
@@ -112,11 +113,12 @@ def manifest_floor() -> list[str]:
     return list(guarded_paths.load_manifest()["enforcement-floor"]["paths"])
 
 
-def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=()):
+def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=(), user_policy=None):
     """A policy over `world` declaring the given paths in each class, with no exceptions.
 
     The floor defaults to the one the repository's manifest declares; `plugins`
-    marks floor directories as plugin install locations.
+    marks floor directories as plugin install locations; `user_policy` is where
+    the user policy is, whether or not a file is there.
     """
     import guarded_paths
 
@@ -132,7 +134,7 @@ def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=()
         "write-through": {"paths": list(write)},
         "exceptions": [],
     }
-    return guarded_paths.PathPolicy(data, home=str(home), manifest_path=manifest)
+    return guarded_paths.PathPolicy(data, home=str(home), manifest_path=manifest, user_policy=user_policy)
 
 
 def install_policy(monkeypatch, hook, policy) -> None:

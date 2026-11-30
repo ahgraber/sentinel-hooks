@@ -15,3 +15,8 @@ def test_the_suite_runs_against_a_home_of_its_own() -> None:
 
 def test_the_suite_runs_without_harness_variables() -> None:
     assert [name for name in HARNESS_VARIABLES if name in os.environ] == []
+
+
+def test_the_suite_reads_no_user_policy_of_the_developer() -> None:
+    """`XDG_CONFIG_HOME` moves the user policy, so the suite's own home decides where it is."""
+    assert "XDG_CONFIG_HOME" not in os.environ

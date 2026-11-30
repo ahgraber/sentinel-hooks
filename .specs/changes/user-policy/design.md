@@ -3,7 +3,9 @@
 ## Context
 
 - `guarded_paths.py` loads one file, `guarded-paths.toml` beside the module, into a `PathPolicy`.
-  `load_policy` returns an empty policy that carries an `error` when the file does not load, and each hook reads that field to ask on a gated call.
+  Two hooks build a policy, each in its own way.
+  `block-hook-tampering.py` calls `load_policy`, which returns an empty policy that carries an `error` when the file does not load; the hook then asks on a mutating call before it judges anything.
+  `block-sensitive-paths.py` calls `load_manifest` and builds its own `PathPolicy`, and it also builds a regular expression from the block paths.
 - `PrecedenceIsOneRule` decides a hop in this order: block, then the enforcement floor, then the closest declaration.
   Adding a guarded or block declaration to the set therefore cannot weaken a verdict: a block declaration only refuses more, and a guarded declaration changes a verdict only where it is the closest, to an `Ask`.
 - `PathPolicy._floor_directories` puts the manifest's directory in the floor by construction, with no manifest entry.
@@ -38,8 +40,9 @@ A location outside the plugin survives a plugin update, and a location outside e
 
 ### Decision: UserDeclarationsJoinTheShippedListsBeforeJudging
 
-**Chosen:** the loader appends the user's guarded records to the shipped guarded list and the user's block records to the shipped block list, and builds one `PathPolicy` from the result.
-`PathPolicy` and every hook stay as they are.
+**Chosen:** one function in `guarded_paths.py` reads both files, appends the user's guarded records to the shipped guarded list and the user's block records to the shipped block list, and returns the merged manifest.
+`load_policy` and `block-sensitive-paths.py` both take their manifest from that function, so the user's declarations reach the `PathPolicy` of each hook and the block-path expression of `block-sensitive-paths.py`.
+`PathPolicy` judges the merged lists as it judges the shipped ones.
 
 **Rationale:** `PrecedenceIsOneRule` already makes the merged set at least as strict as the shipped set, as Context states, so `UserPolicyNeverWeakensAVerdict` holds with no second rule.
 A user declaration then behaves exactly as a shipped one does, which is one behavior to document.
@@ -51,16 +54,19 @@ A user declaration then behaves exactly as a shipped one does, which is one beha
 
 **Known limits:** a user block declaration at exactly the location of a shipped carve-out is a conflict under `ConflictingDeclarationsAreReported`, so it is reported at each session start.
 The block wins at run time, as that requirement states.
-The report names the file each declaration is in.
+The report names both declarations and not the file each is in; the user wrote one of them and can tell which.
 
 ### Decision: AUserPolicyFailureKeepsTheShippedPolicy
 
 **Chosen:** the loader validates the user policy apart from the shipped manifest.
-When the user policy fails, the loader builds the `PathPolicy` from the shipped declarations, adds the user's block table where that table alone is valid, and sets `error` to a message that names the user policy file.
-The hooks read `error` as they do today, so a gated call asks.
+When the user policy fails, the loader keeps the shipped declarations, adds the user's block table where that table alone is valid, and reports the failure in a field of its own, apart from the `error` a shipped-manifest failure sets.
 An absent file is not a failure; a file that exists and cannot be read is.
 
-**Rationale:** the existing `error` field is the one route by which a hook learns of a load failure, and the user policy uses it unchanged.
+Each hook judges the call first when only the user policy failed.
+A refusal stays a refusal, an `Ask` stays an `Ask` with the failure added to its reason, and a mutating call that would proceed asks instead, with the failure as the reason.
+`block-hook-tampering.py` cannot use its existing `error` route for this, because that route asks before it judges, and a write to a shipped block declaration would then ask where it must be refused.
+
+**Rationale:** `UserPolicyLoadFailureIsReported` requires that every shipped declaration still applies, so the hook has to reach its verdict before it reports the failure.
 Keeping the shipped declarations is the difference from a shipped-manifest failure, where no declarations remain.
 
 **Alternatives considered:**
@@ -76,7 +82,13 @@ The directory is in the floor whether or not it exists.
 **Rationale:** the location depends on `XDG_CONFIG_HOME`, so a shipped manifest entry cannot name it.
 The floor's rules then apply with no new rule: a write asks, no grant applies, a read proceeds, and the removal of a directory above it asks.
 
-**Known limits:** when `XDG_CONFIG_HOME` is set, `~/.config/sentinel/` is not in the floor, because no session with that environment reads it.
+**Known limits:**
+
+- When `XDG_CONFIG_HOME` is set, `~/.config/sentinel/` is not in the floor, because no session with that environment reads it.
+- The removal of a directory above the user policy asks only where the user policy lies beneath the home.
+  The ancestor check reads declarations in `~/` and `<repo>/` form, so with `XDG_CONFIG_HOME=/opt/config`, `rm -r /opt/config` is not gated; `rm -r /opt/config/sentinel` is.
+- For the same reason, a user declaration written as an absolute path, such as `/opt/vault/`, is not protected against the removal of a directory above it.
+  The guide tells the user to write a location beneath the home in `~/` form.
 
 ### Decision: TheSessionCheckCollectsEachLoadFailure
 
@@ -93,20 +105,37 @@ It keeps its exit status for a load failure, and prints the settings findings be
 `XDG_CONFIG_HOME` is a location variable of every harness, with the default `~/.config`.
 `CODEX_HOME`, `COPILOT_HOME`, and `PI_CODING_AGENT_DIR` have the defaults `~/.codex`, `~/.copilot`, and `~/.pi/agent`.
 On 2026-11-29 each of those harnesses listed the same state with its variable unset and with it set to the default (`evidence/home-variable-default-probes.txt`).
-That probe compares lists; it does not show a hook running, so a task runs one session of each harness with the variable set and checks that a Sentinel hook answers, and removes the default of a harness that fails.
-`CLAUDE_CONFIG_DIR` has no default: with it set to `~/.claude`, Claude Code 2.1.330 reads its state file at `~/.claude/.claude.json` and not at `~/.claude.json`, so the session starts without the user's login state, MCP servers, and project settings (same evidence file).
+That probe compares lists and does not show a hook running.
+`evidence/home-variable-default-probe.sh` therefore installs Sentinel into an isolated home and starts one session of each harness with the variable unset and one with it set to the default.
+On 2026-11-29 a Sentinel hook refused `sudo -n true` in both sessions of Codex, of Copilot CLI, and of Pi.`CLAUDE_CONFIG_DIR` has no default: with it set to `~/.claude`, Claude Code 2.1.330 reads its state file at `~/.claude/.claude.json` and not at `~/.claude.json`, so the session starts without the user's login state, MCP servers, and project settings (same evidence file).
 `HOME` has no default.
 
-`harness_commands` computes, for each named variable, the value the nested session gets:
+`harness_commands` judges each change a command makes to a named variable, by itself:
 
-- An assignment whose value is literal text, `~`, or a reference to a variable the command does not change resolves against the hook's environment.
+- An assignment whose value is literal text, `~`, or a reference to a variable resolves against the hook's environment.
+  A reference to a variable the command changes is unsettled, unless the variable is one of the harness's own: a change to one of those is judged too, so its value still holds wherever the command is not refused.
 - Any other value, and an append with `+=`, is unsettled.
 - `unset NAME`, `env -u NAME`, and `env --unset=NAME` remove the variable; `env -i`, `env -`, and `env --ignore-environment` remove every variable.
-- The last change in command order decides.
 
-It refuses where a value is unsettled, or where the effective value differs from the hook's own.
+It refuses where one change is unsettled, or gives an effective value that differs from the hook's own.
 Two location values are equal when `guarded_paths.spellings` gives them a common spelling.
 Decided with the user on 2026-11-29.
+
+The order of the changes does not count.
+The hook reads a command's words and nested program text without the position of each harness run among them, so it cannot tell whether `XDG_CONFIG_HOME=/tmp/x claude -p x; XDG_CONFIG_HOME="$HOME/.config"` restores the variable before or after the session starts.
+A rule that took the last change would let that command through.
+
+The program is found behind an assignment whose value holds an expansion.
+`shell-lexing` already says that the command is the first word of a segment that is not an assignment, and the lexer gives that word the kind `command`.
+The lexer gives the assignment itself the kind `unresolvable`, and each reader that looks for a segment's program skipped only the kind `assignment`, so it took `FOO="$BAR"` as the program.
+`FOO="$BAR" claude --bare -p x`, `FOO="$BAR" claude plugin disable sentinel`, and `FOO="$BAR" op read op://vault/item/field` passed every hook, alone and inside `bash -c` or `find -exec`.
+The lexer now marks such a word as an assignment before the command word, and every reader skips a marked word: `command_position`, `invocation`, `possible_commands`, `invoked`, and the check that a here-document reader has no assignment before it.
+The mark does not change the word's kind, so a check that refuses an unresolvable word still refuses it.
+
+A comparison of 660 commands behind five such assignments, before and after the correction, found 25 stricter verdicts and 5 weaker.
+The 5 are one command, `FOO="$BAR" echo start` followed on the next line by a `cat` of a placeholder dotenv file.
+Before the correction the lexer took the assignment as a program it could not name, so it no longer knew the directory and refused every relative path on a later line.
+An assignment does not change the directory, the same command with `FOO=1` was allowed, and an assignment to `HOME` or `CDPATH` still leaves the directory unknown.
 
 **Rationale:** one comparison covers the equal assignment the old rule refused and the removal it did not judge, for every variable.
 A default is evidence about a harness, so it is data beside the variable's name, and a variable with no recorded default keeps the old behavior for an assignment.
@@ -125,6 +154,11 @@ A default is evidence about a harness, so it is data beside the variable's name,
   The agent runs `claude -p x` in a terminal that did read `~/.zshrc`, and the nested session reads `~/dotfiles/config/sentinel/guarded-paths.toml`.
   The command changes no variable, so it is not refused, and the two sessions use different user policies.
 - A removal by a program other than `unset` and `env` is not judged.
+- A command that moves a variable and restores it before the session starts is refused, as is one that does so after.
+- An assignment inside quoted program text is also read as part of the outer word, with its variables not replaced.
+  `bash -c 'XDG_CONFIG_HOME="$HOME/.config" claude -p x'` is therefore refused, although it changes nothing.
+- `FOO="$BAR" sudo rm x` is allowed, as `FOO=1 sudo rm x`, `/usr/bin/sudo rm x`, and `env sudo rm x` are.
+  The shell hook's `sudo` and `su` rule matches text at the start of a command and reads no words; `program-semantics-table` replaces that rule.
 - `CLAUDE_CONFIG_DIR=~/.claude claude -p x` is refused in a session that has the variable unset, because that session would start with another state file.
 
 ### Decision: TheTemplateShipsInThePluginAndTheGuide
@@ -178,3 +212,14 @@ tool-vocabulary.toml [harness-commands.*]
 - **The property test misses a weakening**: the generator covers each class of both files and each precedence case the requirement's scenarios name; the argument in Context does not depend on the test.
 - **`program-semantics-table` moves the harness command table**: whichever change lands second builds on the first; `ORDER.md` records it.
 - **One more file read on every hook call**: `standalone-plugin-distribution` measured 26 ms for a hook call that writes; a task measures the call again with a user policy present.
+  On 2026-11-29, one `Write` call to `block-hook-tampering.py`, started as a new Python process, took a median of 93 ms and 96 ms with no user policy and 100 ms with a user policy of 20 declarations, over two sets of 40 calls.
+  The user policy adds 4 to 8 ms to a call.
+
+## Spec Changes
+
+- **Change:** hook-tampering-blocking: `SessionsWithoutTheHooksAreRefused` judges each change to a variable by itself, and not the value the session ends with; add scenario `LocationVariableMovedAndRestored`.
+  **Source:** agent choice **Rationale:** a session can start between a change that moves a location and a later change that restores it, so the value the command ends with does not say what the session read.
+  **Approved by user:** 2026-11-29
+- **Change:** hook-tampering-blocking: add scenario `NestedSessionBehindAnAssignment` to `SessionsWithoutTheHooksAreRefused`.
+  **Source:** upstream: the requirement's first sentence, which refuses every command that starts a session with its hooks off **Rationale:** an assignment before the program does not change which program runs.
+  **Approved by user:** 2026-11-29

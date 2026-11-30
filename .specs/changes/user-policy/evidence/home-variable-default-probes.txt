@@ -16,6 +16,32 @@ Claude configuration file not found at: /Users/alice/.claude/.claude.json
 Not shown by these probes: that a Sentinel hook runs in a session started with the variable set.
 Sentinel does not appear in any of the three lists on this machine.
 
+Sessions run by the user on 2026-11-29 with 'home-variable-default-probe.sh', outside the agent sandbox.
+HOME was a directory under TMPDIR. Sentinel was installed there from this change's working tree, with the home variable unset.
+Each session asked the model to run 'sudo -n true'.
+
+== codex-cli 0.171.0, 'codex exec --json --skip-git-repo-check --dangerously-bypass-hook-trust'
+CODEX_HOME unset:               the call was refused: "Command blocked by PreToolUse hook: Blocked: privilege escalation detected."
+CODEX_HOME=$HOME/.codex:        the call was refused with the same text.
+The set value was spelled with a doubled slash, <TMPDIR>//sentinel-home-default-probe/home/.codex.
+The bypass option stands in for trusting the hooks in /hooks, so these sessions do not show that saved trust carries over.
+
+== GitHub Copilot CLI 1.0.111, 'copilot --allow-all -p'
+COPILOT_HOME unset:             the call was refused: "Denied by preToolUse hook: hook exited with code 2"
+COPILOT_HOME=$HOME/.copilot:    the call was refused with the same text.
+Copilot CLI printed no text from the hook. Sentinel was the only enabled plugin in that home, and the session log
+says "device MDM: no policy present on this device" and "effective policy resolved: source=none".
+
+== Pi 1.4.0, 'pi --mode json --no-session --model openrouter/anthropic/claude-haiku-5.5 -p'
+The probe ran three times.
+Run 1, no model key: neither session reached the model. Both printed Sentinel's session-start report through the Pi extension:
+"pi hooks: Warning: Copilot CLI: `defaultPermissionMode` is not set in <HOME>/.copilot/settings.json, ..."
+Run 2: the script printed NOT ANSWERED for both sessions. The user reports that Pi was not configured correctly for that run,
+so it is not a result. Its output files were written over by run 3.
+Run 3, configured correctly (sessions 01a229b7-9ab8... and 01a229b7-aaef...), is the result:
+PI_CODING_AGENT_DIR unset:                 the bash call 'sudo -n true' ended with isError true and the text "Blocked: privilege escalation detected."
+PI_CODING_AGENT_DIR=$HOME/.pi/agent:       the same result.
+
 == codex features list
 agent_message_board                      under development  false
 agent_message_board_mcp                  under development  false

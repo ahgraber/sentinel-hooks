@@ -450,3 +450,50 @@ def test_a_checkout_loaded_in_place_is_not_in_the_floor(policy_world, tmp_path):
     rules = policy(policy_world)
 
     assert rules.verdict(str(hook), "write") == "undeclared"
+
+
+class TestTheUserPolicyIsInTheFloor:
+    """Validates: UserPolicyIsInTheFloor."""
+
+    @staticmethod
+    def location(policy_world) -> Path:
+        return policy_world[0] / "config" / "sentinel" / "guarded-paths.toml"
+
+    def test_a_write_asks_under_a_broad_grant_and_a_read_proceeds(self, policy_world):
+        user_policy = self.location(policy_world)
+        user_policy.parent.mkdir(parents=True)
+        user_policy.touch()
+        rules = policy(policy_world, write=["~/config/"], user_policy=user_policy)
+
+        assert rules.verdict(str(user_policy), "write") == "guarded"
+        assert rules.verdict(str(user_policy), "read") == "undeclared"
+        assert rules.verdict(str(user_policy.parent.parent / "other.toml"), "write") == "write-through"
+
+    def test_creating_the_file_where_none_exists_asks(self, policy_world):
+        user_policy = self.location(policy_world)
+        rules = policy(policy_world, write=["~/config/"], user_policy=user_policy)
+
+        assert not user_policy.parent.exists()
+        assert rules.verdict(str(user_policy), "write") == "guarded"
+
+    @pytest.mark.parametrize("agent", ["claude", "codex"])
+    @pytest.mark.parametrize("removed", ["config/sentinel", "config"])
+    def test_removing_its_directory_or_one_above_reaches_the_user(
+        self, policy_world, monkeypatch, capsys, agent, removed
+    ):
+        home, repo, _ = policy_world
+        user_policy = self.location(policy_world)
+        user_policy.parent.mkdir(parents=True)
+        user_policy.touch()
+        hook = load_hook("block-hook-tampering")
+        install_policy(monkeypatch, hook, policy(policy_world, user_policy=user_policy))
+        monkeypatch.setenv("AI_HOOK_AGENT", agent)
+        payload = {"tool_name": "Bash", "tool_input": {"command": f"rm -r {home / removed}"}, "cwd": str(repo)}
+        monkeypatch.setattr(hook.sys, "stdin", io.StringIO(json.dumps(payload)))
+        with pytest.raises(SystemExit) as stopped:
+            hook.main()
+        output = capsys.readouterr()
+        if agent == "codex":
+            assert stopped.value.code == 2
+        else:
+            assert json.loads(output.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
