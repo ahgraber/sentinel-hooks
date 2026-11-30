@@ -118,6 +118,25 @@ def test_a_shell_warning_is_still_reported_when_the_manifest_cannot_be_loaded(se
     assert "guarded-paths.toml could not be loaded" in result.stderr
 
 
+@pytest.mark.parametrize("broken", [("manifest",), ("user policy",), ("manifest", "user policy")])
+def test_a_policy_file_that_does_not_load_does_not_stop_the_settings_report(session, broken):
+    """Validates: ShippedManifestFailsToLoad, UserPolicyFailsToLoad, BothPolicyFilesFailToLoad."""
+    _, home, _ = session
+    (home / ".codex").mkdir()
+    (home / ".codex" / "config.toml").write_text("[features]\nhooks = false\n")
+    user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
+    if "user policy" in broken:
+        user_policy.parent.mkdir(parents=True)
+        user_policy.write_text("[guarded\n")
+
+    result = run_session(session, pin="/bin/bash", defect="unparsable" if "manifest" in broken else None)
+
+    assert result.returncode == 2
+    assert "Codex: `features.hooks` is false" in result.stderr
+    assert ("Error: guarded-paths.toml could not be loaded" in result.stderr) is ("manifest" in broken)
+    assert (f"Error: the user policy {user_policy}" in result.stderr) is ("user policy" in broken)
+
+
 def test_a_floor_file_with_a_defect_is_reported_and_the_session_proceeds(session):
     hooks, _, _ = session
     (hooks / "configuration-floor.toml").write_text('plugin = "sentinel"\n')

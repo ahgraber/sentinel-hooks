@@ -57,6 +57,8 @@ The change that lands second builds on what the first left.
 
 - The program-reading helpers in `bash_commands.py`: `single-command-rule-engine` and `program-semantics-table`.
   `program-semantics-table` owns the privilege-escalation rule, and `single-command-rule-engine` does not add its own.
+- The readers that find a segment's program in `shell_words.py` and `bash_commands.py`: `user-policy`, `multi-line-command-lexing`, and `program-semantics-table`.
+  `user-policy` makes each reader skip an assignment whose value holds an expansion; a reader that a later change adds does the same.
 
 ## Not scheduled
 

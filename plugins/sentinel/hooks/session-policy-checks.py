@@ -12,7 +12,7 @@ import shutil
 import sys
 
 from configuration_floor import floor_findings
-from guarded_paths import ManifestError, validate
+from guarded_paths import ManifestError, load_policy, load_user_policy, user_policy_path
 from hook_response import CLAUDE, CODEX, COPILOT, PI, invoking_agent
 from json_records import parse_json
 
@@ -36,8 +36,43 @@ def shell_pin_warnings() -> list[str]:
     return [f"CLAUDE_CODE_SHELL is {pin or 'unset'}. Set it to a bash so tool commands match the Bash lexer."]
 
 
+_UNTIL_REPAIRED = (
+    "Mutating calls will ask for approval until it is repaired, or be refused where the agent cannot prompt."
+)
+
+
+def policy_report() -> tuple[list[str], list[str]]:
+    """Return the load failure of each policy file, and the findings of the policy when the manifest loads.
+
+    Each file is reported apart from the other, so a manifest that does not
+    load does not hide a user policy that does not load.
+    """
+    errors = []
+    location = user_policy_path()
+    try:
+        load_user_policy(location)
+    except ManifestError as exc:
+        errors.append(
+            f"the user policy {location} could not be loaded: {exc}. "
+            f"Its declarations are not in force. {_UNTIL_REPAIRED}"
+        )
+    policy = load_policy()
+    fault, findings = policy.error, []
+    if fault is None:
+        try:
+            findings = policy.validate()
+        except OSError as exc:
+            fault = str(exc)
+    if fault is not None:
+        errors.append(f"guarded-paths.toml could not be loaded: {fault}. {_UNTIL_REPAIRED}")
+    return errors, findings
+
+
 def main() -> int:
-    """Read the SessionStart payload from stdin and report each warning by the route the agent shows the user."""
+    """Read the SessionStart payload from stdin and report each finding by the route the agent shows the user.
+
+    A policy file that does not load does not stop the report of the harness settings.
+    """
     try:
         payload = parse_json(sys.stdin.read())
     except (ValueError, OSError):
@@ -46,18 +81,7 @@ def main() -> int:
         payload = {}
     agent = invoking_agent(payload=payload)
     warnings = shell_pin_warnings() if agent == CLAUDE else []
-    try:
-        findings = validate()
-    except (ManifestError, OSError) as exc:
-        for warning in warnings:
-            print(f"Warning: {warning}", file=sys.stderr)
-        print(
-            f"Error: guarded-paths.toml could not be loaded: {exc}. "
-            "Mutating calls will ask for approval until it is repaired, "
-            "or be refused where the agent cannot prompt.",
-            file=sys.stderr,
-        )
-        return 2
+    errors, findings = policy_report()
     warnings.extend(f"guarded-paths.toml: {finding}" for finding in findings)
     project = payload.get("cwd")
     try:
@@ -67,6 +91,10 @@ def main() -> int:
     except (OSError, ValueError, RecursionError) as exc:
         warnings.append(f"configuration-floor.toml could not be read: {exc}. No harness settings were checked.")
     report = "\n".join(f"Warning: {warning}" for warning in warnings)
+    if errors:
+        # A policy file that did not load is an error exit, and a harness shows that exit's standard error.
+        print("\n".join(filter(None, [report, *(f"Error: {error}" for error in errors)])), file=sys.stderr)
+        return 2
     if report:
         print(report, file=sys.stderr)
         if agent in SYSTEM_MESSAGE_AGENTS:

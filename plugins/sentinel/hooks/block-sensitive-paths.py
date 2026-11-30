@@ -28,6 +28,7 @@ from guarded_paths import (
     exempt_from_name_heuristic,
     load_manifest,
     spellings,
+    with_user_policy,
 )
 from hook_response import Decision, invoking_agent, respond, supports_ask
 from json_records import parse_json
@@ -85,8 +86,9 @@ try:
     _MANIFEST = load_manifest()
     block_paths = _require_str_list(_MANIFEST["block"]["paths"])
     _CREDENTIAL_PATHS = tuple(block_paths)
+    _MANIFEST, MANIFEST_ERROR = with_user_policy(_MANIFEST)
+    _CREDENTIAL_PATHS = tuple(_require_str_list(_MANIFEST["block"]["paths"]))
     POLICY = PathPolicy(_MANIFEST)
-    MANIFEST_ERROR = None
 except Exception as _exc:  # noqa: BLE001 -- preserve independent checks and report construction failures
     POLICY = None
     _MANIFEST = {}

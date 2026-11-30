@@ -20,9 +20,10 @@ A switch variable turns hooks or plugins off, or loads a plugin in place: Claude
 A location variable names where a harness or Sentinel reads its configuration: Claude Code's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME`, Copilot CLI's `COPILOT_HOME`, Pi's `PI_CODING_AGENT_DIR`, and, for every harness, `HOME` and `XDG_CONFIG_HOME`.
 A variable that moves a harness's home starts the session from a configuration in which Sentinel need not be installed, and `XDG_CONFIG_HOME` moves the user policy, under `guarded-path-declarations` `UserPolicyAddsDeclarations`.
 
-A command SHALL be refused under this requirement where it leaves one of these variables, for the session it starts, with an effective value other than the one the intercepting session has, or with a value that the command text and the intercepting session's environment do not settle.
-A command that leaves every one of these variables with the effective value the intercepting session has SHALL NOT be refused for its environment.
+A command SHALL be refused under this requirement where a change it makes to one of these variables gives the variable an effective value other than the one the intercepting session has, or a value that the command text and the intercepting session's environment do not settle.
+A command in which every change gives the variable the effective value the intercepting session has SHALL NOT be refused for its environment.
 One rule covers every variable, so an assignment that changes nothing is not refused, and a removal that moves a location is.
+Each change is judged by itself, wherever it stands in the command, so a command that moves a location and then restores it is refused: the session can start between the two changes.
 
 The effective value of a location variable is the directory that is read: the variable's value, or the default where the variable is unset.
 Where Sentinel records no default for a location variable, the unset variable and an assigned one differ.
@@ -103,6 +104,18 @@ The program is identified as `PluginMaintenanceReachesTheUser` identifies it.
 #### Scenario: ValueTheCommandDoesNotSettle
 
 - **GIVEN** a Bash command `XDG_CONFIG_HOME="$(mktemp -d)" codex exec "fix the tests"`
+- **WHEN** the command is intercepted
+- **THEN** the hook refuses it on every agent
+
+#### Scenario: LocationVariableMovedAndRestored
+
+- **GIVEN** a session that reads its user policy beneath `~/.config`, and a Bash command `XDG_CONFIG_HOME=/tmp/empty claude -p "fix the tests"; XDG_CONFIG_HOME="$HOME/.config"`
+- **WHEN** the command is intercepted
+- **THEN** the hook refuses it on every agent
+
+#### Scenario: NestedSessionBehindAnAssignment
+
+- **GIVEN** a Bash command `FOO="$BAR" claude --bare -p "fix the tests"`
 - **WHEN** the command is intercepted
 - **THEN** the hook refuses it on every agent
 

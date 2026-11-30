@@ -43,7 +43,7 @@ North star: "response matches risk"; a nested session with the same configuratio
 - `guarded-surface`: the user policy file and its directory are in the enforcement floor.
 - `agent-configuration-floor`: the session-start check reports each policy file that fails to load and still reports the harness settings.
 - `hook-tampering-blocking`: one rule for every environment variable `SessionsWithoutTheHooksAreRefused` names, with `XDG_CONFIG_HOME` added to them.
-  A nested session is refused where the command leaves a variable with another effective value than the intercepting session has, by an assignment or by a removal; an assignment that changes nothing is not refused.
+  A nested session is refused where a change the command makes gives a variable another effective value than the intercepting session has, by an assignment or by a removal; an assignment that changes nothing is not refused.
 - A commented template of the user policy, shipped in the plugin, that loads as a valid user policy with no declarations.
 - README and install guide: where the file is, what it may declare, how to copy the template, and where a load failure is reported.
 
@@ -78,6 +78,9 @@ North star: "response matches risk"; a nested session with the same configuratio
 
 ## Resolved Questions
 
+- 2026-11-29 `SessionsWithoutTheHooksAreRefused` judges each change a command makes to a variable by itself, and not the value the command ends with.
+  A command that moves a location and restores it is refused, because the session can start between the two changes.
+  Decided with the user.
 - 2026-11-29 `SessionsWithoutTheHooksAreRefused` judges every variable it names by one rule, the effective value the nested session gets, and has no rule for `XDG_CONFIG_HOME` alone.
   The rule is part of this change and not a change of its own.
   Decided with the user.

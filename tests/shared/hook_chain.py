@@ -31,6 +31,8 @@ def verdicts(payload: dict, agents: list[str], home: Path, cwd: Path) -> dict[st
     """Return the most restrictive verdict the hooks reach for each agent."""
     env = {**os.environ, "HOME": str(home)}
     env.pop("AI_HOOK_AGENT", None)
+    # The user policy is the one in the home the caller built, not the one the caller's own environment names.
+    env.pop("XDG_CONFIG_HOME", None)
     result = subprocess.run(
         [sys.executable, __file__],
         input=json.dumps({"payload": {**payload, "cwd": str(cwd)}, "agents": agents}),

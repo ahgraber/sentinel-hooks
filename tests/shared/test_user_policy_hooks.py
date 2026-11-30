@@ -1,0 +1,134 @@
+"""The shipped hooks, run as each agent runs them, with a user policy in the home's configuration directory."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import guarded_paths
+from hermetic import build_world, install_policy, load_hook, policy
+import hook_chain
+import pytest
+
+AGENTS = ["claude", "codex", "copilot", "pi"]
+# Codex honors no prompt, so an ask reaches it as a refusal.
+ASKS = {"claude": "ask", "codex": "block", "copilot": "ask", "pi": "ask"}
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    (tmp_path / "home").mkdir()
+    (tmp_path / "project").mkdir()
+    return tmp_path / "home"
+
+
+def write_user_policy(home: Path, text: str) -> Path:
+    path = home / ".config" / "sentinel" / "guarded-paths.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    return path
+
+
+def decide(home: Path, tool: str, tool_input: dict) -> dict[str, str]:
+    return hook_chain.verdicts({"tool_name": tool, "tool_input": tool_input}, AGENTS, home, home.parent / "project")
+
+
+DECLARED = """
+[[block.paths]]
+path = "~/vault/keys.yaml"
+reason = "secret material of my own"
+
+[[guarded.paths]]
+path = "~/dotfiles/"
+reason = "the source of my agent configuration"
+"""
+
+
+class TestUserDeclarationsReachEveryAgent:
+    """Validates: UserBlockDeclaration, UserGuardedDeclaration, NoUserPolicy."""
+
+    def test_a_read_of_a_block_declaration_is_refused(self, home: Path) -> None:
+        write_user_policy(home, DECLARED)
+        assert decide(home, "Read", {"file_path": "~/vault/keys.yaml"}) == dict.fromkeys(AGENTS, "block")
+        assert decide(home, "Bash", {"command": "cat ~/vault/keys.yaml"}) == dict.fromkeys(AGENTS, "block")
+
+    def test_a_write_beneath_a_guarded_declaration_asks_and_a_read_proceeds(self, home: Path) -> None:
+        write_user_policy(home, DECLARED)
+        assert decide(home, "Write", {"file_path": "~/dotfiles/settings.json"}) == ASKS
+        assert decide(home, "Read", {"file_path": "~/dotfiles/settings.json"}) == dict.fromkeys(AGENTS, "allow")
+
+    def test_the_callers_own_configuration_directory_is_not_read(
+        self, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_user_policy(tmp_path / "elsewhere", DECLARED)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "elsewhere" / ".config"))
+        assert decide(home, "Read", {"file_path": "~/vault/keys.yaml"}) == dict.fromkeys(AGENTS, "allow")
+
+    def test_without_a_user_policy_the_same_calls_proceed(self, home: Path) -> None:
+        assert decide(home, "Read", {"file_path": "~/vault/keys.yaml"}) == dict.fromkeys(AGENTS, "allow")
+        assert decide(home, "Write", {"file_path": "~/dotfiles/settings.json"}) == dict.fromkeys(AGENTS, "allow")
+
+
+class TestAUserPolicyThatDoesNotLoad:
+    """Validates: UnparsableUserPolicy, BrokenUserPolicyOnAnAgentThatCannotPrompt."""
+
+    def test_a_mutating_call_asks_and_a_read_proceeds(self, home: Path) -> None:
+        write_user_policy(home, "[guarded\n")
+        notes = str(home.parent / "project" / "notes.txt")
+        assert decide(home, "Write", {"file_path": notes}) == ASKS
+        assert decide(home, "Bash", {"command": f"rm {notes}"}) == ASKS
+        assert decide(home, "Read", {"file_path": notes}) == dict.fromkeys(AGENTS, "allow")
+
+    def test_a_shipped_block_declaration_is_still_refused(self, home: Path) -> None:
+        write_user_policy(home, "[guarded\n")
+        refused = dict.fromkeys(AGENTS, "block")
+        assert decide(home, "Read", {"file_path": "~/.codex/auth.json"}) == refused
+        assert decide(home, "Write", {"file_path": "~/.codex/auth.json"}) == refused
+
+    def test_a_valid_block_table_is_still_refused(self, home: Path) -> None:
+        write_user_policy(
+            home,
+            '[[block.paths]]\npath = "~/vault/keys.yaml"\nreason = "mine"\n[[guarded.paths]]\nreason = "no path"\n',
+        )
+        assert decide(home, "Read", {"file_path": "~/vault/keys.yaml"}) == dict.fromkeys(AGENTS, "block")
+
+    @pytest.mark.parametrize(
+        ("agent", "tool", "tool_input", "code"),
+        [
+            ("claude", "Write", {"file_path": "/tmp/notes.txt"}, 0),
+            ("codex", "Write", {"file_path": "/tmp/notes.txt"}, 2),
+            ("claude", "Write", {"file_path": "~/base/settings.json"}, 0),
+            ("claude", "Read", {"file_path": "/tmp/notes.txt"}, 1),
+        ],
+    )
+    def test_the_report_names_the_user_policy_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys,
+        agent: str,
+        tool: str,
+        tool_input: dict,
+        code: int,
+    ) -> None:
+        world = build_world(tmp_path, monkeypatch)
+        rules = policy(world, guarded=["~/base/"])
+        rules.user_policy_error = "user policy /somewhere/sentinel/guarded-paths.toml: it does not parse"
+        hook = load_hook("block-hook-tampering")
+        install_policy(monkeypatch, hook, rules)
+        monkeypatch.setenv("AI_HOOK_AGENT", agent)
+        monkeypatch.setattr(hook.sys, "stdin", io.StringIO(json.dumps({"tool_name": tool, "tool_input": tool_input})))
+        with pytest.raises(SystemExit) as stopped:
+            hook.run()
+        result = capsys.readouterr()
+        assert stopped.value.code == code
+        assert "/somewhere/sentinel/guarded-paths.toml: it does not parse" in result.out + result.err
+        if tool != "Read" and agent == "claude":
+            assert json.loads(result.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+    def test_the_loaded_policy_carries_the_failure(self, tmp_path: Path) -> None:
+        broken = tmp_path / "sentinel" / "guarded-paths.toml"
+        broken.parent.mkdir()
+        broken.write_text("[guarded\n")
+        assert str(broken) in guarded_paths.load_policy(user_policy=broken).user_policy_error

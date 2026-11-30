@@ -252,7 +252,8 @@ program = "example"
 maintenance = ["plugin remove"]
 switches = ["--bare"]
 value-switches = {}
-environment = []
+switch-variables = []
+location-variables = {}
 """
 
 
@@ -264,6 +265,11 @@ environment = []
         (_HARNESS_COMMANDS.replace("checked = 2026-11-04", 'checked = "recently"'), "invalid checked"),
         (_HARNESS_COMMANDS.replace('switches = ["--bare"]', 'switches = [""]'), "invalid switches"),
         (_HARNESS_COMMANDS.replace("value-switches = {}", 'value-switches = { "-c" = "(" }'), "value-switches"),
+        (_HARNESS_COMMANDS.replace("switch-variables = []", 'switch-variables = [""]'), "invalid switch-variables"),
+        (
+            _HARNESS_COMMANDS.replace("location-variables = {}", "location-variables = { HOME = 1 }"),
+            "invalid location-variables",
+        ),
     ],
 )
 def test_a_harness_command_table_without_its_source_or_with_a_bad_entry_is_refused(tmp_path, table, message) -> None:
@@ -337,3 +343,11 @@ def test_an_inline_tool_name_collection_is_reported(tmp_path) -> None:
     findings = _private_tool_vocabulary(implementation, frozenset({"Bash", "Read", "Write", "Edit", "apply_patch"}))
 
     assert findings == ["line 2"]
+
+
+def test_every_harness_table_and_the_loader_agree_on_the_user_policy_directory() -> None:
+    """The default of `XDG_CONFIG_HOME` is the directory the user policy is read from when the variable is unset."""
+    read = guarded_paths.user_policy_path({}, guarded_paths.HOME).parent.parent
+    for harness, table in guarded_paths.TOOL_VOCABULARY.harness_commands.items():
+        default = table.location_variables["XDG_CONFIG_HOME"]
+        assert Path(guarded_paths.expand_user(default, guarded_paths.HOME)) == read, harness

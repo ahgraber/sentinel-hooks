@@ -112,6 +112,8 @@ Slow, or looking unrelated to the change, is not a reason to skip one.
   No exemption covers Sentinel's own files, so the hook refuses or asks about that file in a checkout and in every installed copy, and Codex and Copilot refuse where the hook asks.
   Name a file for the behavior it holds, for example `test_allowed_read_output_properties.py` for a test about planted credentials.
   The full rules are in `plugins/sentinel/hooks/block-sensitive-paths.py`, and `test_no_sentinel_file_matches_a_name_pattern` fails on a matching file under `plugins/`, `extensions/`, or `tests/`.
+- Keep a worktree in `<repo>/.worktrees/`, not under `.claude/`, `.codex/`, or `.copilot/`.
+  Sentinel names the agent from those directory names in a hook's path, so a checkout beneath one makes every hook answer as that agent, and several hundred tests fail.
 - Write docstrings or comments for public contracts and non-obvious behavior.
 - Comments and docstrings describe what exists now (or the rationale for the current design), never what the code used to be.
   No "previously…", "no longer…", "changed from…", or "renamed from…" — that history belongs in commit messages and changelogs.
