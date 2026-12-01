@@ -1,6 +1,6 @@
 # Change order
 
-Last reviewed: 2026-11-29 (`user-policy` proposed)
+Last reviewed: 2026-12-01 (`user-policy-widening` stubbed)
 
 This file lists the active changes whose order matters, and why.
 Refer to a change by its directory name, never by its position in a list.
@@ -18,6 +18,7 @@ Cut `plugin-v0.1.0` and `pi-v0.1.0` after it.
 | `user-policy`                       | (none)                             |
 | `multi-line-command-lexing`         | (none)                             |
 | `single-command-rule-engine`        | `multi-line-command-lexing` synced |
+| `user-policy-widening`              | `user-policy` synced               |
 | `program-semantics-table`           | `user-policy` applied              |
 | `recursive-credential-read-refusal` | `program-semantics-table` synced   |
 | `script-content-judging`            | `program-semantics-table` synced   |
@@ -28,6 +29,10 @@ Cut `plugin-v0.1.0` and `pi-v0.1.0` after it.
 
 - **After `multi-line-command-lexing` (rework):** with the lexer able to read newline commands, this change reads every command through the lexer and drops its quote-splice rewrite.
   In the other order it keeps the rewrite for newline commands, and `multi-line-command-lexing` retires the rewrite afterward.
+
+### `user-policy-widening`
+
+- **After `user-policy` (capability):** this change modifies `guarded-path-declarations` `UserPolicyNeverWeakensAVerdict`, which `user-policy` adds, and uses its policy file and loader.
 
 ### `program-semantics-table`
 

@@ -17,6 +17,16 @@ from hermetic import isolate_test_environment  # noqa: E402
 isolate_test_environment()
 
 
+@pytest.fixture(autouse=True)
+def start_in_the_repository_root(monkeypatch) -> None:
+    """Start each test in the repository root, wherever pytest was started.
+
+    A hook reads relative paths against its working directory. A test that needs
+    another directory changes to it.
+    """
+    monkeypatch.chdir(REPO_ROOT)
+
+
 @dataclass
 class HookResult:
     exit_code: int

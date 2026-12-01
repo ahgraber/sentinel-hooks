@@ -35,12 +35,22 @@ As the operator of four agents, I want a nested agent session refused only where
 
 North star: "response matches risk"; a nested session with the same configuration is ordinary work.
 
+### Story: a-project-starts-no-code-without-me
+
+As the operator of four agents, I want to be asked before an agent writes a project file that a harness loads when a session starts, so that neither code nor instructions an agent wrote reach my next session without my approval.
+
+North star: "Sentinel refuses credential access, exfiltration, privilege escalation, and persistence"; a file that runs at the next start is persistence.
+
 ## Scope
 
 **In scope:**
 
 - `guarded-path-declarations`: a user policy file that adds `guarded` and `block` declarations to the shipped manifest; the rule that no verdict with the file is weaker than the verdict without it; what an absent file, an unreadable file, and a declaration the file may not hold each do.
+  A declaration may hold one `**` segment that matches any number of directories, in the shipped manifest and in the user policy.
 - `guarded-surface`: the user policy file and its directory are in the enforcement floor.
+  The project files a harness loads when a session starts are declared at every depth of a Git checkout: a file that starts a program or loads code is in the floor, and instruction text, agent definitions, commands, and skills are guarded.
+- `path-matching`: a directory that holds `.jj` is the root of a repository, as one that holds `.git` is.
+- `shell-lexing`: a word that holds an ANSI-C escape bash versions decode differently is unresolvable, and a path hook sees the word each version passes.
 - `agent-configuration-floor`: the session-start check reports each policy file that fails to load and still reports the harness settings.
 - `hook-tampering-blocking`: one rule for every environment variable `SessionsWithoutTheHooksAreRefused` names, with `XDG_CONFIG_HOME` added to them.
   A nested session is refused where a change the command makes gives a variable another effective value than the intercepting session has, by an assignment or by a removal; an assignment that changes nothing is not refused.
@@ -78,20 +88,54 @@ North star: "response matches risk"; a nested session with the same configuratio
 
 ## Resolved Questions
 
+- 2026-12-01 A word that holds an ANSI-C escape bash 3.2 decodes another way than bash 4 and later is unresolvable, and a path hook sees the word each version passes: `shell-lexing` `AWordTheShellRewritesIsResolvedOrRefused` gains a scenario.
+  Decided with the user.
+
+- 2026-12-01 Outside a repository, Sentinel holds the enforcement floor and asks for no other project file; an instruction file there does not ask.
+  A repository is a Git checkout or a Jujutsu workspace: `path-matching` gains `ARepositoryIsAGitOrJujutsuCheckout`.
+  Decided with the user.
+
+- 2026-12-01 The project settings and hook files of the floor apply at every depth of a Git checkout, as the project start-up files do: `guarded-surface` gains `ProjectSettingsAreInTheFloorAtAnyDepth`.
+  Decided with the user.
+
+- 2026-12-01 Every keyword in a declared path is written in braces, in the shipped manifest, the user policy, and `configuration-floor.toml`: `{repo}/` replaces `<repo>/`.
+  Decided with the user.
+
+- 2026-12-01 A declaration may hold one `**` segment that matches any number of directories: `guarded-path-declarations` gains `GlobForms` in place of `OneGlobForm`.
+  Each project start-up entry applies at every depth of a Git checkout.
+  The form is part of this change and not a change of its own.
+  Decided with the user.
+
+- 2026-12-01 A removal or a rename of a directory beneath a `**` segment asks only where a declaration names that directory, and Sentinel does not look inside the directory.
+  Decided with the user.
+
+- 2026-11-30 The project files a harness loads when a session starts are part of this change: `guarded-surface` gains `ProjectStartUpFilesAreInTheFloor` and `ProjectInstructionTextIsGuarded`.
+  A write to each asks by default, instruction files included, and is refused where the agent honors no prompt.
+  Decided with the user.
+
+- 2026-11-30 A way to widen a protection Sentinel ships, such as these asks in a repository that develops skills, is a separate change, `user-policy-widening`.
+  Decided with the user.
+
 - 2026-11-29 `SessionsWithoutTheHooksAreRefused` judges each change a command makes to a variable by itself, and not the value the command ends with.
   A command that moves a location and restores it is refused, because the session can start between the two changes.
   Decided with the user.
+
 - 2026-11-29 `SessionsWithoutTheHooksAreRefused` judges every variable it names by one rule, the effective value the nested session gets, and has no rule for `XDG_CONFIG_HOME` alone.
   The rule is part of this change and not a change of its own.
   Decided with the user.
+
 - 2026-11-29 The plugin ships a template and its documentation; Sentinel creates no file, and a provisioning command is left to a later change.
   Decided with the user.
+
 - 2026-11-29 `XDG_CONFIG_HOME` joins the variables that `SessionsWithoutTheHooksAreRefused` names, because a nested session started with it set reads no user policy.
   Decided with the user.
+
 - 2026-11-29 The user policy does not add to `[enforcement-floor]` in this change.
   A later change can add the table without breaking a file.
   Decided with the user.
+
 - 2026-11-28 What the user policy may change: it adds protection only and loosens nothing.
   Decided with the user.
+
 - 2026-11-28 Where a policy file may be: on the machine, at an XDG location, and not inside a repository.
   Decided with the user.

@@ -4,12 +4,14 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 
 import guarded_paths
 from guarded_paths import ManifestError, PathPolicy
 from hermetic import HOOKS_DIR, REPO_ROOT, build_world, install_policy, load_hook, policy
+import hook_chain
 import pytest
 
 
@@ -127,7 +129,7 @@ def test_project_anchor_covers_the_working_directory_and_above(policy_world):
     home, _, _ = policy_world
     project = home / "project"
     nested = project / "src/module"
-    rules = policy(policy_world, write=[str(project) + "/"], floor=["<project>/.tool/settings.json"])
+    rules = policy(policy_world, write=[str(project) + "/"], floor=["{session}/.tool/settings.json"])
     for root in (project, nested):
         assert rules.verdict(str(root / ".tool/settings.json"), "write", cwd=str(nested)) == "guarded"
     assert rules.verdict(str(project / "notes"), "write", cwd=str(nested)) == "write-through"
@@ -135,8 +137,8 @@ def test_project_anchor_covers_the_working_directory_and_above(policy_world):
 
 @pytest.mark.parametrize("class_name", ["guarded", "block", "run", "write"])
 def test_project_anchor_outside_the_floor_does_not_load(policy_world, class_name):
-    with pytest.raises(ManifestError, match="<project>/"):
-        policy(policy_world, **{class_name: ["<project>/.tool/settings.json"]})
+    with pytest.raises(ManifestError, match=re.escape("{session}/")):
+        policy(policy_world, **{class_name: ["{session}/.tool/settings.json"]})
 
 
 def test_an_empty_floor_keeps_the_manifest_and_the_running_hooks(policy_world):
@@ -497,3 +499,20 @@ class TestTheUserPolicyIsInTheFloor:
             assert stopped.value.code == 2
         else:
             assert json.loads(output.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+    @pytest.mark.parametrize("outside_the_home", [False, True])
+    def test_the_shipped_hook_asks_before_a_write_to_it(self, tmp_path, outside_the_home):
+        """The hook's own policy, as the hook loads it, protects the file at either location."""
+        home, project = tmp_path / "home", tmp_path / "project"
+        home.mkdir()
+        project.mkdir()
+        config_home = tmp_path / "outside" / "config" if outside_the_home else None
+        directory = (config_home or home / ".config") / "sentinel"
+
+        def write(target: Path):
+            payload = {"tool_name": "Write", "tool_input": {"file_path": str(target), "content": ""}}
+            return hook_chain.run_alone("block-hook-tampering.py", payload, "claude", home, project, config_home)
+
+        asked = write(directory / "guarded-paths.toml")
+        assert json.loads(asked.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert write(directory.parent / "other.toml").stdout == ""

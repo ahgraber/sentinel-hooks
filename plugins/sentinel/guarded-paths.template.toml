@@ -9,7 +9,8 @@
 #   ~/notes/            a directory beneath your home, and everything in it
 #   ~/notes/plan.md     one file
 #   ~/work/*/deploy/    * matches any one name
-#   <repo>/deploy/      that directory in every Git checkout
+#   {repo}/deploy/      that directory at the top of every Git or Jujutsu checkout
+#   {repo}/**/deploy/   ** matches any number of directories, so that directory at any depth
 # Write a location beneath your home with ~/ and not as /Users/you/... or /home/you/...
 #
 # This file may hold the [guarded] and [block] tables only, and each record

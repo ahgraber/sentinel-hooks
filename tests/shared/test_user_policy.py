@@ -72,13 +72,19 @@ class TestWhatTheUserPolicyMayHold:
             ('[guarded]\nmode = "strict"\n', "guarded"),
             ('[[guarded.paths]]\npath = "~/x/"\n', "guarded.paths"),
             ('[[block.paths]]\npath = "~/x"\nreason = "r"\nnote = "n"\n', "block.paths"),
-            ('[[block.paths]]\npath = "<project>/keys"\nreason = "r"\n', "<project>/keys"),
+            ('[[block.paths]]\npath = "{session}/keys"\nreason = "r"\n', "{session}/keys"),
             ("[guarded\n", "guarded-paths.toml"),
         ],
     )
     def test_anything_else_fails_and_the_reason_names_it(self, tmp_path: Path, text: str, named: str) -> None:
         path = write_policy(tmp_path, text)
         with pytest.raises(ManifestError, match=named.replace(".", r"\.")):
+            load_user_policy(path)
+
+    @pytest.mark.parametrize("declared", ["~/notes**/x", "~/**/one/**/x", "~/notes/**"])
+    def test_a_double_star_that_is_not_one_inner_segment_fails(self, tmp_path: Path, declared: str) -> None:
+        path = write_policy(tmp_path, f'[[guarded.paths]]\npath = "{declared}"\nreason = "r"\n')
+        with pytest.raises(ManifestError, match=re.escape(declared)):
             load_user_policy(path)
 
     def test_a_file_that_cannot_be_read_fails(self, tmp_path: Path) -> None:
@@ -140,6 +146,12 @@ class TestUserDeclarationsApply:
         assert policy.verdict(str(dotfiles / "settings.json"), "write") == "guarded"
         assert policy.verdict(str(dotfiles / "settings.json"), "run") == "guarded"
         assert policy.verdict(str(dotfiles / "settings.json"), "read") == "undeclared"
+
+    def test_a_declaration_with_a_double_star_applies_at_any_depth(self, shipped: dict[str, Path]) -> None:
+        mine = shipped["root"] / "mine"
+        policy = judge(shipped, declare(shipped, guarded=(f"{mine}/**/deploy.yaml",), block=(f"{mine}/**/keys.yaml",)))
+        assert policy.verdict(str(mine / "one" / "two" / "deploy.yaml"), "write") == "guarded"
+        assert policy.verdict(str(mine / "one" / "keys.yaml"), "read") == "block"
 
     def test_an_absent_user_policy_changes_nothing_and_reports_nothing(self, shipped: dict[str, Path]) -> None:
         policy = judge(shipped)

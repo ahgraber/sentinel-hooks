@@ -85,6 +85,7 @@ _CREDENTIAL_PATHS = ()
 try:
     _MANIFEST = load_manifest()
     block_paths = _require_str_list(_MANIFEST["block"]["paths"])
+    # The shipped block list stays in force when a later step fails.
     _CREDENTIAL_PATHS = tuple(block_paths)
     _MANIFEST, MANIFEST_ERROR = with_user_policy(_MANIFEST)
     _CREDENTIAL_PATHS = tuple(_require_str_list(_MANIFEST["block"]["paths"]))
@@ -199,10 +200,11 @@ def ask(path: str, tool: str, reason: str) -> NoReturn:
     """Ask before a file tool touches a suggestively named file; refuse where no prompt exists."""
     agent = _CALL["agent"]
     exposure = f" Exposing it to the agent could let prompt injection send it to an attacker. {_EXPOSURE_RISK}"
+    failure = f"\n{_manifest_warning()}" if MANIFEST_ERROR is not None else ""
     if supports_ask(agent, tool):
         respond(
             Decision.ASK,
-            reason + exposure + " Approve only if you intentionally want the agent to access this material.",
+            reason + exposure + " Approve only if you intentionally want the agent to access this material." + failure,
             agent=agent,
             tool_name=tool,
         )
@@ -211,7 +213,8 @@ def ask(path: str, tool: str, reason: str) -> NoReturn:
         "Blocked: this agent cannot show a confirmation prompt for this action.\n"
         + reason
         + exposure
-        + " If this access is intentional, the user can perform it outside the agent session.",
+        + " If this access is intentional, the user can perform it outside the agent session."
+        + failure,
         agent=agent,
     )
 

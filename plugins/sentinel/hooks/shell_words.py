@@ -117,6 +117,8 @@ class _Token:
     literal_glob: bool = False
     # The body of a here-document, which stands where its delimiter was written.
     here_document: bool = False
+    # The word bash 3.2 passes, where an ANSI-C escape gives it another word than `value`.
+    legacy: str = ""
 
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -141,8 +143,13 @@ _UNSPLIT = re.compile(r"[*?\[\s$]")
 _BRACKET_SYNTAX = re.compile(r"\[(?:\^|\[[:=.])")
 
 
-def ansi_c(body: str) -> str:
-    """Decode Bash ANSI-C escapes, including byte escapes and null termination."""
+def ansi_c(body: str, *, legacy: bool = False) -> str:
+    r"""Decode Bash ANSI-C escapes, including byte escapes and null termination.
+
+    With `legacy`, decode as bash 3.2 does, which macOS ships as `/bin/bash`. It keeps
+    `\u` and `\U` as written, gives `\c?` the character 31, reads the `\\` after
+    `\c` as two characters, and keeps only the backslash of a `\c` that ends the quote.
+    """
     simple = {
         "a": 7,
         "b": 8,
@@ -156,6 +163,7 @@ def ansi_c(body: str) -> str:
         "\\": 92,
         "'": 39,
         '"': 34,
+        "?": 63,
     }
     result = bytearray()
     index = 0
@@ -173,8 +181,14 @@ def ansi_c(body: str) -> str:
             control = body[index]
             if not control.isascii():
                 raise ValueError("non-ASCII control escape")
-            result.append(127 if control == "?" else ord(control.upper()) & 31)
+            result.append(127 if control == "?" and not legacy else ord(control.upper()) & 31)
             index += 1
+            if control == "\\" and not legacy and body.startswith("\\", index):
+                index += 1
+        elif char == "c" and legacy:
+            result.append(92)
+        elif char in "uU" and legacy:
+            result.extend(("\\" + char).encode())
         elif char in "01234567xuU":
             octal = char in "01234567"
             start = index - 1 if octal else index
@@ -600,7 +614,8 @@ def _delimiter(raw: str) -> tuple[str, bool] | None:
     Bash removes quotes and expands nothing, so `<<$X` ends at a line reading
     `$X`, and an expansion keeps its text as written, quotes inside included.
     `None` where a quote or an expansion in it never closes, for an expansion
-    inside double quotes, or for a locale string, `$"…"`.
+    inside double quotes, for a locale string, `$"…"`, or for an ANSI-C quote
+    that bash 3.2 decodes another way than bash 4 and later.
     """
     text: list[str] = []
     quoted = False
@@ -613,7 +628,10 @@ def _delimiter(raw: str) -> tuple[str, bool] | None:
         if char == "\\":
             text.append(raw[index + 1 : end])
         elif raw.startswith("$'", index):
-            text.append(ansi_c(raw[index + 2 : end - 1]))
+            decoded = ansi_c(raw[index + 2 : end - 1])
+            if decoded != ansi_c(raw[index + 2 : end - 1], legacy=True):
+                return None
+            text.append(decoded)
         elif char == "'":
             text.append(raw[index + 1 : end - 1])
         elif char == '"':
@@ -704,6 +722,8 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
     # read waits, by its place in `words`, for the body after the line ends.
     awaiting_delimiter: str | None = None
     awaiting_body: list[tuple[int, bool]] = []
+    # The pieces of `value` that bash 3.2 decodes to other text, by their place in `value`.
+    legacy_pieces: dict[int, str] = {}
 
     def literal(text: str) -> None:
         """Append quoted or escaped text, noting a glob character it holds."""
@@ -752,12 +772,16 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                     raw,
                     home_reference,
                     literal_glob,
+                    legacy="".join(legacy_pieces.get(place, piece) for place, piece in enumerate(value))
+                    if legacy_pieces
+                    else "",
                 )
             )
             if awaiting_delimiter is not None:
                 awaiting_body.append((len(words) - 1, awaiting_delimiter.endswith("-")))
                 awaiting_delimiter = None
         value, active = [], set()
+        legacy_pieces.clear()
         quoted = started = tilde = home_reference = literal_glob = False
 
     while index < len(command):
@@ -875,6 +899,11 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                 return None
             body = command[index + (2 if char == "$" else 1) : end - 1]
             literal(ansi_c(body) if char == "$" else body)
+            if char == "$" and ansi_c(body, legacy=True) != value[-1]:
+                # Bash 3.2 passes another word than bash 4 and later, so the word is
+                # unresolvable and carries both.
+                legacy_pieces[len(value) - 1] = ansi_c(body, legacy=True)
+                active.add("$")
             quoted = True
             index = end
             continue
@@ -1421,8 +1450,14 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
             closed_start = closing.start
 
     def unresolvable(token: _Token) -> Word:
-        """Return `token` as an unresolvable word that keeps the paths written in it."""
-        return Word(token.value, "unresolvable", directories.evidence(token.value), redirect, token.quoted)
+        """Return `token` as an unresolvable word that keeps the paths written in it.
+
+        A word that bash 3.2 reads another way keeps the paths of that reading too.
+        """
+        paths = directories.evidence(token.value)
+        if token.legacy:
+            paths = tuple(dict.fromkeys([*paths, *directories.evidence(token.legacy)]))
+        return Word(token.value, "unresolvable", paths, redirect, token.quoted)
 
     def open_segment(word: Word) -> None:
         """Start a segment with `word`, after which no word is its command."""

@@ -30,7 +30,7 @@ HOOK = load_hook()
 
 def _declared_path(declaration: str) -> str:
     """A concrete path a declaration matches, for feeding to the classifier."""
-    return declaration.replace("<repo>/", f"{REPO_ROOT}/").replace("*", "testuser")
+    return declaration.replace("{repo}/", f"{REPO_ROOT}/").replace("*", "testuser")
 
 
 def test_credential_and_enforcement_paths_report_distinct_classes() -> None:
@@ -54,7 +54,7 @@ def test_every_other_declared_path_reports_the_gated_class(declaration: str) -> 
 @pytest.mark.parametrize("declaration", sorted(load_manifest()["enforcement-floor"]["paths"]))
 def test_every_floor_declaration_reports_the_gated_class(declaration: str, tmp_path: Path) -> None:
     project = tmp_path / "project"
-    path = _declared_path(declaration).replace("<project>/", f"{project}/")
+    path = _declared_path(declaration).replace("{session}/", f"{project}/")
     assert HOOK.protected_class(path, cwd=str(project)) == HOOK.GATED
 
 

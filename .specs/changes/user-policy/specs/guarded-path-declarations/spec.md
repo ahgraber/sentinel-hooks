@@ -139,6 +139,89 @@ Block declarations that are valid SHALL stay in force when another part of the u
 - **WHEN** a mutating tool call is intercepted on an agent that honors no prompt
 - **THEN** the call is refused, and the reason names the load failure
 
+### Requirement: GlobForms
+
+A declaration MAY carry `*` in any segment, including the last; it SHALL match any run of characters within that one path segment, including none, and SHALL NOT match a `/`.
+A declaration MAY carry one segment that is exactly `**`, before its last segment; that segment SHALL match any number of whole path segments, including none.
+No other glob form SHALL be recognized, and a trailing `/` SHALL declare the directory and everything beneath it.
+A declaration that carries `**` inside a segment, more than once, as its last segment, or under the working-directory anchor SHALL fail to load.
+A directory beneath a `**` segment SHALL count as a directory that holds the declared location only where its last names are the first names the declaration fixes after the `**`.
+
+Serves: a-project-starts-no-code-without-me, my-own-locations-are-protected
+
+A glob in the last segment narrows a declaration to files of one shape directly within a directory.
+A directory entry already covers its subtree.
+A `**` segment says what a directory entry cannot: one file or directory name at every depth beneath a location, such as `{repo}/**/AGENTS.md`, which a harness loads from whichever directory a session starts in.
+A broad name pattern for a credential stays the name heuristic's job in `sensitive-path-blocking`.
+Two forms, each a whole rule, keep the question of what a declaration matches answerable by reading it.
+
+Under `PrecedenceIsOneRule`, the distance from a `**` declaration is measured from the deepest location it names at or above the path.
+
+The last sentence of the requirement bounds `hook-tampering-blocking` `ADestructiveOperationOnAnAncestorReachesTheUser`.
+With `{repo}/**/.pi/extensions/`, a directory named `.pi` holds a declared location, and a directory named `dist` does not, although a file the declaration covers could be inside it.
+Without the bound, every removal and every rename of a directory in a checkout asks.
+The cost is a limit: a directory that holds a covered file is removed, or moved into place, without a prompt.
+
+#### Scenario: GlobInADirectoryComponent
+
+- **GIVEN** a declaration with `*` in a directory component
+- **WHEN** a path substitutes one segment for it
+- **THEN** the path is covered
+
+#### Scenario: GlobInTheLastComponent
+
+- **GIVEN** a declaration with `*` in its last component
+- **WHEN** a path matches it directly within the directory
+- **THEN** the path is covered, and a path nested one directory deeper is not
+
+#### Scenario: GlobWithinASegment
+
+- **GIVEN** a declaration such as `settings*.json`, with `*` inside a segment
+- **WHEN** a path fills the `*` with any characters, or with none
+- **THEN** the path is covered
+
+#### Scenario: GlobDoesNotSpanSegments
+
+- **GIVEN** a declaration with `*`
+- **WHEN** a path would need `*` to span a separator to match
+- **THEN** the path is not covered
+
+#### Scenario: DoubleStarMatchesNoDirectory
+
+- **GIVEN** the declaration `~/base/**/notes.md`
+- **WHEN** a tool call writes `~/base/notes.md`
+- **THEN** the path is covered
+
+#### Scenario: DoubleStarMatchesSeveralDirectories
+
+- **GIVEN** the declaration `~/base/**/notes.md`
+- **WHEN** a tool call writes `~/base/one/two/notes.md`
+- **THEN** the path is covered, and `~/base/one/other.md` is not
+
+#### Scenario: DoubleStarDirectoryIsMeasuredFromTheClosestMatch
+
+- **GIVEN** a guarded declaration `~/base/**/kept/` and a write-through declaration `~/base/one/`
+- **WHEN** a tool call writes `~/base/one/kept/file`
+- **THEN** the decision is `Ask`, because the guarded declaration names a directory one segment above the file
+
+#### Scenario: DoubleStarInAnotherPlace
+
+- **GIVEN** a declaration such as `~/base**/file`, `~/**/one/**/file`, `~/base/**`, or `{session}/**/file`
+- **WHEN** the policy that holds it is loaded
+- **THEN** the load fails, and the reason names the declaration
+
+#### Scenario: DirectoryNamedAfterADoubleStarIsRemoved
+
+- **GIVEN** the declaration `{repo}/**/.pi/extensions/`
+- **WHEN** a shell command renames a directory named `.pi` at any depth in a checkout
+- **THEN** the decision is `Ask`
+
+#### Scenario: OtherDirectoryBeneathADoubleStarIsRemoved
+
+- **GIVEN** the declaration `{repo}/**/AGENTS.md`
+- **WHEN** a shell command renames a directory of a checkout that no declaration names
+- **THEN** the call proceeds
+
 ## MODIFIED Requirements
 
 ### Requirement: SingleDeclarationSource
@@ -174,3 +257,9 @@ A table that exempts an entry from one matcher, or that lists locations a read m
 - **GIVEN** the manifest
 - **WHEN** its tables are enumerated
 - **THEN** each is one of the guarded list, the enforcement floor, the block class, the exec-through class, the write-through class, or the exceptions
+
+## REMOVED Requirements
+
+### Requirement: OneGlobForm
+
+Removed because: `GlobForms` replaces it, with the `*` form and its four scenarios unchanged and the `**` segment added.

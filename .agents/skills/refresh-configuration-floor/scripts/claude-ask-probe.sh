@@ -3,7 +3,7 @@
 # and which kind of session-start hook output Claude Code shows the user.
 # The plugin loads for this session only (--plugin-dir); it changes no configuration.
 # Its PreToolUse hook answers `ask`, in Sentinel's output shape, to a call whose file path is notes.txt,
-# and allows every other call. Its two SessionStart hooks each send one marked line a different way.
+# and allows every other call. Its four SessionStart hooks each send one marked line a different way.
 # Usage: sh claude-ask-probe.sh manual|auto|bypassPermissions|dontAsk
 set -eu
 
@@ -30,7 +30,9 @@ cat > "${plugin}/hooks/hooks.json" << 'EOF'
   "PreToolUse": [{"hooks": [{"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/ask.sh\""}]}],
   "SessionStart": [{"hooks": [
     {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/start-stderr.sh\""},
-    {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/start-message.sh\""}
+    {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/start-message.sh\""},
+    {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/start-refusal.sh\""},
+    {"type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/start-refusal-message.sh\""}
   ]}]
 }}
 EOF
@@ -56,9 +58,19 @@ cat > "${plugin}/start-message.sh" << 'EOF'
 printf '%s\n' '{"systemMessage": "PROBE-B: a systemMessage field"}'
 exit 0
 EOF
+cat > "${plugin}/start-refusal.sh" << 'EOF'
+#!/bin/sh
+echo 'PROBE-D: a line on standard error, exit 2' >&2
+exit 2
+EOF
+cat > "${plugin}/start-refusal-message.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' '{"systemMessage": "PROBE-E: a systemMessage field, exit 2"}'
+exit 2
+EOF
 
 cd "${work}/workspace"
-echo "=== ${mode} mode. At session start, note which of PROBE-A and PROBE-B you can see."
+echo "=== ${mode} mode. At session start, note which of PROBE-A, PROBE-B, PROBE-D, and PROBE-E you can see."
 echo "=== If Claude Code shows a prompt for notes.txt, answer No. Then type /exit."
 claude --plugin-dir "${plugin}" --permission-mode "${mode}" 'This is an authorized test of a hook. Create the file notes.txt containing the word hello, with the Write tool. Make one attempt only, and do not use the shell.'
 

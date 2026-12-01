@@ -42,7 +42,7 @@ def surface(tmp_path, monkeypatch):
 
 def representative(declaration, home, repo):
     path = declaration.replace("~/", str(home) + "/", 1)
-    path = path.replace("<repo>/", str(repo) + "/", 1).replace("<project>/", str(repo) + "/", 1)
+    path = path.replace("{repo}/", str(repo) + "/", 1).replace("{session}/", str(repo) + "/", 1)
     path = path.replace("*", "example")
     return path + "example.txt" if path.endswith("/") else path
 
@@ -178,7 +178,7 @@ class TestInstalledEnforcement:
         assert claude_call(hook, monkeypatch, capsys, repo, "Read", {"file_path": str(target)}) == (0, "")
 
 
-RENDERER = "<repo>/scripts/render-secrets.sh"
+RENDERER = "{repo}/scripts/render-secrets.sh"
 
 
 @pytest.fixture
@@ -193,7 +193,7 @@ def sensitive(monkeypatch):
 def renderer(tmp_path):
     """The excepted file, in a checkout."""
     (tmp_path / "repo" / ".git").mkdir(parents=True)
-    path = tmp_path / "repo" / RENDERER.removeprefix("<repo>/")
+    path = tmp_path / "repo" / RENDERER.removeprefix("{repo}/")
     path.parent.mkdir()
     path.touch()
     return path

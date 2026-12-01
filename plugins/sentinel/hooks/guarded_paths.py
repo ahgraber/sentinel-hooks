@@ -1,7 +1,8 @@
 """Match paths and text against manifest-declared guarded locations.
 
-Declarations support `~/`, `<repo>/`, and single-component `*` patterns; an
-enforcement-floor declaration may also use `<project>/`. Path
+Declarations support `~/`, `{repo}/`, single-component `*` patterns, and one
+`**` segment that stands for any number of directories; an enforcement-floor
+declaration may also use `{session}/`, without `**`. Path
 checks use written, expanded, and resolved spellings with filesystem case rules.
 Text checks use declaration fragments.
 
@@ -34,8 +35,8 @@ from json_records import pi_extensions
 HOME = os.path.expanduser("~")
 
 _HOME_PREFIX = "~/"
-_REPO_PREFIX = "<repo>/"
-_PROJECT_PREFIX = "<project>/"
+_REPO_PREFIX = "{repo}/"
+_PROJECT_PREFIX = "{session}/"
 
 # Keep the manifest beside the module so deployed copies carry it. Callers can
 # override it for tests.
@@ -329,6 +330,7 @@ def _user_declarations(raw: dict, name: str) -> list[str]:
     paths = [_require_record(record, {"path", "reason"}, f"{name}.paths")["path"] for record in records]
     if misplaced := [path for path in paths if path.startswith(_PROJECT_PREFIX)]:
         raise ManifestError(f"a user policy may not use {_PROJECT_PREFIX}: " + ", ".join(misplaced))
+    _require_any_depth_form(paths)
     return paths
 
 
@@ -444,12 +446,16 @@ def folds_case(path: str) -> bool:
         current = parent
 
 
+# A Git checkout or worktree holds `.git`; a Jujutsu workspace holds `.jj`, with or without `.git` beside it.
+_REPOSITORY_MARKERS = (".git", ".jj")
+
+
 @functools.cache
 def repo_root_of(path: str) -> str | None:
-    """Return the repository containing `path`, including worktrees, or `None`."""
+    """Return the Git or Jujutsu repository containing `path`, including worktrees and workspaces, or `None`."""
     current = path if os.path.isdir(path) else os.path.dirname(path)
     while current:
-        if os.path.lexists(os.path.join(current, ".git")):
+        if any(os.path.lexists(os.path.join(current, marker)) for marker in _REPOSITORY_MARKERS):
             return current
         parent = os.path.dirname(current)
         if parent == current:
@@ -487,16 +493,54 @@ _COMPONENT_GLOB = "[^/]*"
 _TEXT_GLOB = r"[^/\s]*"
 
 
+# A segment that is exactly `**` stands for any number of directories, including none.
+_ANY_DEPTH = "**"
+
+
 def _glob_expression(pattern: str, wildcard: str = _COMPONENT_GLOB) -> str:
     """Translate a declaration's `*` into a regular expression; `?` and `[` stay literal."""
     return re.escape(pattern).replace(r"\*", wildcard)
+
+
+def _segments_match(parts: list[str], patterns: list[str]) -> bool:
+    """Return whether each of `parts` matches the pattern at its position."""
+    return all(
+        re.fullmatch(_glob_expression(pattern), part) is not None
+        for part, pattern in zip(parts, patterns, strict=False)
+    )
+
+
+def _misused_any_depth(paths: Iterable[str]) -> list[str]:
+    """Return the declarations whose `**` is not one whole segment, used once, before the last, outside `{session}/`."""
+
+    def misused(path: str) -> bool:
+        parts = path.rstrip("/").split("/")
+        return (
+            parts.count(_ANY_DEPTH) != 1
+            or any(_ANY_DEPTH in part and part != _ANY_DEPTH for part in parts)
+            or parts[-1] == _ANY_DEPTH
+            or path.startswith(_PROJECT_PREFIX)
+        )
+
+    return [path for path in paths if _ANY_DEPTH in path and misused(path)]
+
+
+def _require_any_depth_form(paths: Iterable[str]) -> None:
+    if misused := _misused_any_depth(paths):
+        raise ManifestError(
+            f"`{_ANY_DEPTH}` must be one whole path segment, used once, before the last segment, "
+            f"and not under {_PROJECT_PREFIX}: " + ", ".join(misused)
+        )
 
 
 def _fragment_pattern(declaration: str) -> str:
     """Match declaration fragments on path boundaries, preserving glob components."""
     stem = _forward(fragment(declaration)).rstrip("/")
     right = rf"(?:$|{_BOUNDARY})"
-    return rf"(?:^|{_BOUNDARY}|(?<=:-)){_glob_expression(stem, _TEXT_GLOB)}{right}"
+    expression = _glob_expression(stem, _TEXT_GLOB).replace(
+        _glob_expression(_ANY_DEPTH + "/", _TEXT_GLOB), rf"(?:{_TEXT_GLOB}/)*"
+    )
+    return rf"(?:^|{_BOUNDARY}|(?<=:-)){expression}{right}"
 
 
 @dataclass(frozen=True)
@@ -505,6 +549,34 @@ class Match:
 
     declaration: str
     distance: int
+
+
+def _any_depth_distance(candidate_parts: list[str], declared_parts: list[str], directory: bool) -> int | None:
+    """Return the distance from the deepest location a `**` declaration names at or above the candidate."""
+    index = declared_parts.index(_ANY_DEPTH)
+    below = declared_parts[index + 1 :]
+    last = len(candidate_parts) - len(below)
+    if last < index or not _segments_match(candidate_parts[:index], declared_parts[:index]):
+        return None
+    for start in range(last, index - 1 if directory else last - 1, -1):
+        if _segments_match(candidate_parts[start : start + len(below)], below):
+            return last - start
+    return None
+
+
+def _any_depth_ancestor(parts: list[str], pattern: list[str]) -> bool:
+    """Return whether a directory is above a `**` declaration's `**`, or ends in the first names fixed after it.
+
+    A directory of any other name beneath the `**` could hold the location, and is not an ancestor.
+    """
+    index = pattern.index(_ANY_DEPTH)
+    below = pattern[index + 1 :]
+    beneath = parts[index:]
+    if not _segments_match(parts[:index], pattern[:index]):
+        return False
+    return not beneath or any(
+        _segments_match(beneath[-length:], below[:length]) for length in range(1, min(len(below), len(beneath) + 1))
+    )
 
 
 def _distance(candidate: str, declaration: str, directory: bool) -> int | None:
@@ -518,13 +590,12 @@ def _distance(candidate: str, declaration: str, directory: bool) -> int | None:
         return None
     candidate_parts = candidate.rstrip("/").split("/")
     declared_parts = declaration.rstrip("/").split("/")
+    if _ANY_DEPTH in declared_parts:
+        return _any_depth_distance(candidate_parts, declared_parts, directory)
     distance = len(candidate_parts) - len(declared_parts)
     if distance < 0 or (distance and not directory):
         return None
-    for part, pattern in zip(candidate_parts, declared_parts, strict=False):
-        if re.fullmatch(_glob_expression(pattern), part) is None:
-            return None
-    return distance
+    return distance if _segments_match(candidate_parts, declared_parts) else None
 
 
 class GuardedLocations:
@@ -539,7 +610,7 @@ class GuardedLocations:
     ) -> None:
         self.declarations = tuple(declarations)
         self.home = home
-        # A `<repo>/` declaration names a location in whichever checkout holds the
+        # A `{repo}/` declaration names a location in whichever checkout holds the
         # supplied path, so it has no chain until a path is matched against it.
         self._chains = {
             declaration: () if declaration.startswith(_REPO_PREFIX) else resolve_chain(expand_user(declaration, home))
@@ -568,7 +639,7 @@ class GuardedLocations:
 
     @property
     def chains(self) -> Mapping[str, tuple[str, ...]]:
-        """Each declaration's link chain, resolved once at construction; a `<repo>/` declaration's is empty."""
+        """Each declaration's link chain, resolved once at construction; a `{repo}/` declaration's is empty."""
         return MappingProxyType(self._chains)
 
     def normalize(self, text: str) -> str:
@@ -601,12 +672,10 @@ class GuardedLocations:
         parts = self._components(relative)
         for declaration in declarations:
             pattern = self._components(declaration)
-            if len(parts) >= len(pattern):
-                continue
-            if all(
-                re.fullmatch(_glob_expression(component), part) is not None
-                for part, component in zip(parts, pattern, strict=False)
-            ):
+            if _ANY_DEPTH in pattern:
+                if _any_depth_ancestor(parts, pattern):
+                    return True
+            elif len(parts) < len(pattern) and _segments_match(parts, pattern):
                 return True
         return False
 
@@ -848,6 +917,7 @@ class PathPolicy:
             entries = _validate_manifest_shape(manifest, _TABLES)
         except (KeyError, TypeError) as exc:
             raise ManifestError(str(exc)) from exc
+        _require_any_depth_form(path for paths in entries.values() for path in paths)
         floor = entries.pop("enforcement-floor")
         if misplaced := [p for paths in entries.values() for p in paths if p.startswith(_PROJECT_PREFIX)]:
             raise ManifestError(f"only the enforcement floor may use {_PROJECT_PREFIX}: " + ", ".join(misplaced))

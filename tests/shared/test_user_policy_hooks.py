@@ -70,6 +70,55 @@ class TestUserDeclarationsReachEveryAgent:
         assert decide(home, "Write", {"file_path": "~/dotfiles/settings.json"}) == dict.fromkeys(AGENTS, "allow")
 
 
+def alone(hook: str, home: Path, tool: str, tool_input: dict, config_home: Path | None = None):
+    return hook_chain.run_alone(
+        hook, {"tool_name": tool, "tool_input": tool_input}, "claude", home, home.parent / "project", config_home
+    )
+
+
+def asked(result) -> str:
+    """Return the reason of the hook's ask."""
+    answer = json.loads(result.stdout)["hookSpecificOutput"]
+    assert answer["permissionDecision"] == "ask"
+    return answer["permissionDecisionReason"]
+
+
+class TestEachHookReadsTheUserPolicyItself:
+    """Validates: UserBlockDeclaration, UserGuardedDeclaration, UnparsableUserPolicy, ConfigurationDirectoryIsSet."""
+
+    @pytest.mark.parametrize("hook", ["block-sensitive-paths.py", "block-hook-tampering.py"])
+    def test_a_read_of_a_block_declaration_is_refused(self, home: Path, hook: str) -> None:
+        write_user_policy(home, DECLARED)
+        assert alone(hook, home, "Read", {"file_path": "~/vault/keys.yaml"}).returncode == 2
+        assert alone(hook, home, "Bash", {"command": "cat ~/vault/keys.yaml"}).returncode == 2
+
+    def test_a_write_beneath_a_guarded_declaration_asks(self, home: Path) -> None:
+        write_user_policy(home, DECLARED)
+        asked(alone("block-hook-tampering.py", home, "Write", {"file_path": "~/dotfiles/settings.json"}))
+
+    @pytest.mark.parametrize("hook", ["block-sensitive-paths.py", "block-hook-tampering.py"])
+    def test_a_policy_under_a_set_configuration_directory_is_read(self, home: Path, tmp_path: Path, hook: str) -> None:
+        config_home = tmp_path / "outside" / "config"
+        (config_home / "sentinel").mkdir(parents=True)
+        (config_home / "sentinel" / "guarded-paths.toml").write_text(DECLARED)
+        assert alone(hook, home, "Read", {"file_path": "~/vault/keys.yaml"}, config_home).returncode == 2
+
+    def test_the_sensitive_path_hook_names_a_policy_that_does_not_load(self, home: Path) -> None:
+        broken = write_user_policy(home, "[guarded\n")
+        project = home.parent / "project"
+
+        proceeds = alone("block-sensitive-paths.py", home, "Read", {"file_path": str(project / "notes.txt")})
+        assert proceeds.returncode == 1
+        assert str(broken) in proceeds.stderr
+
+        refused = alone("block-sensitive-paths.py", home, "Read", {"file_path": "~/.codex/auth.json"})
+        assert refused.returncode == 2
+        assert str(broken) in refused.stderr
+
+        asks = alone("block-sensitive-paths.py", home, "Read", {"file_path": str(project / "api_token.txt")})
+        assert str(broken) in asked(asks)
+
+
 class TestAUserPolicyThatDoesNotLoad:
     """Validates: UnparsableUserPolicy, BrokenUserPolicyOnAnAgentThatCannotPrompt."""
 
