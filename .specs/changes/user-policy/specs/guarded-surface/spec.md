@@ -6,7 +6,7 @@
 
 The enforcement floor SHALL cover the user policy file and the directory that holds it, at the location `guarded-path-declarations` `UserPolicyAddsDeclarations` names, whether or not the file exists.
 
-Serves: my-policy-cannot-weaken-sentinel, a-broken-policy-file-is-visible
+Serves: my-own-locations-are-protected
 
 Removing a declaration from the user policy removes a protection the user wrote, so a write to the file is a write to enforcement.
 A file created where none exists can fail to load, and every mutating call then asks, so the creation reaches the user too.

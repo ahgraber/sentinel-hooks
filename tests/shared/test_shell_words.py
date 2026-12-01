@@ -548,6 +548,16 @@ def test_a_here_document_body_is_one_word(lexer, shell_world, command, body):
     assert segments[0][1].value == body
 
 
+def test_a_delimiter_that_bash_versions_decode_differently_has_no_reading(lexer, shell_world):
+    """Validates: AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable.
+
+    Bash 3.2 ends the body at a line that reads `E\\u004fF`, and bash 4 and later at `EOF`.
+    """
+    _, repository = shell_world
+
+    assert lexer.lex("cat <<$'E\\u004fF'\nbody\nEOF", str(repository)) is None
+
+
 @pytest.mark.parametrize("command", ["cat <<EOF\n$X /guarded/file\nEOF", "cat <<EOF\n`x` /guarded/file\nEOF"])
 def test_an_unquoted_body_with_an_expansion_is_unresolvable(lexer, shell_world, command):
     _, repository = shell_world

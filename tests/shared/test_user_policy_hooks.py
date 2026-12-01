@@ -92,6 +92,63 @@ class TestEachHookReadsTheUserPolicyItself:
         assert alone(hook, home, "Read", {"file_path": "~/vault/keys.yaml"}).returncode == 2
         assert alone(hook, home, "Bash", {"command": "cat ~/vault/keys.yaml"}).returncode == 2
 
+    @pytest.mark.parametrize(
+        ("path", "refused"),
+        [
+            ("~/vault/keys/a.txt", True),
+            ("~/vault/one/keys/a.txt", True),
+            ("~/vault/one/two/keys/a.txt", True),
+            ("~/vault/one/other/a.txt", False),
+            ("~/ledger/main.db", True),
+            ("~/ledger/sub/main.db", False),
+            # A copy of the tree in another place, which only the hook's own expression matches.
+            ("/mnt/copy/vault/keys/a.txt", True),
+            ("/mnt/copy/vault/one/two/keys/a.txt", True),
+            ("/mnt/copy/ledger/main.db", True),
+            ("/mnt/copy/ledger/sub/main.db", False),
+        ],
+    )
+    def test_a_block_declaration_with_a_glob_is_refused_at_each_depth_it_names(
+        self, home: Path, path: str, refused: bool
+    ) -> None:
+        """Validates: DoubleStarMatchesNoDirectory, DoubleStarMatchesSeveralDirectories, GlobMatchesAnyRunWithinOneSegment."""
+        write_user_policy(
+            home,
+            '[[block.paths]]\npath = "~/vault/**/keys/"\nreason = "mine"\n'
+            '[[block.paths]]\npath = "~/ledger/*.db"\nreason = "mine"\n',
+        )
+        hook = "block-sensitive-paths.py"
+        assert (alone(hook, home, "Read", {"file_path": path}).returncode == 2) is refused
+        assert (alone(hook, home, "Bash", {"command": f"cat {path}"}).returncode == 2) is refused
+
+    def test_a_shipped_block_path_is_refused_beside_a_user_declaration_that_guards_it(self, home: Path) -> None:
+        """Validates: UserGuardedBeneathAShippedBlock, through the hook that refuses a read."""
+        write_user_policy(
+            home,
+            '[[guarded.paths]]\npath = "~/.codex/"\nreason = "mine"\n'
+            '[[guarded.paths]]\npath = "~/.codex/auth.json"\nreason = "mine"\n',
+        )
+        hook = "block-sensitive-paths.py"
+        assert alone(hook, home, "Read", {"file_path": "~/.codex/auth.json"}).returncode == 2
+        assert alone(hook, home, "Bash", {"command": "cat ~/.codex/auth.json"}).returncode == 2
+
+    @pytest.mark.parametrize("agent", AGENTS)
+    def test_a_removed_location_variable_is_refused_under_each_agent(
+        self, home: Path, tmp_path: Path, agent: str
+    ) -> None:
+        """Validates: LocationVariableRemoved."""
+        moved = tmp_path / "moved"
+        moved.mkdir()
+
+        def run(command: str) -> int:
+            payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+            return hook_chain.run_alone(
+                "block-hook-tampering.py", payload, agent, home, home.parent / "project", moved
+            ).returncode
+
+        assert run('unset XDG_CONFIG_HOME; claude -p "fix the tests"') == 2
+        assert run('claude -p "fix the tests"') == 0
+
     def test_a_write_beneath_a_guarded_declaration_asks(self, home: Path) -> None:
         write_user_policy(home, DECLARED)
         asked(alone("block-hook-tampering.py", home, "Write", {"file_path": "~/dotfiles/settings.json"}))

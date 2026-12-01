@@ -21,6 +21,12 @@ The user chose this bound on 2026-12-01: outside a repository, Sentinel holds th
 - **WHEN** a tool call writes a location that a guarded declaration anchors at a repository, beneath that directory
 - **THEN** the decision is `Ask`
 
+#### Scenario: JujutsuWorkspaceColocatedWithGit
+
+- **GIVEN** a directory that holds both `.jj` and `.git`
+- **WHEN** a tool call writes a location that a guarded declaration anchors at a repository, beneath that directory
+- **THEN** the decision is `Ask`, and that directory is the one repository root
+
 #### Scenario: DirectoryThatIsNotARepository
 
 - **GIVEN** a directory with neither `.git` nor `.jj` at or above it

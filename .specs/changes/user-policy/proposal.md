@@ -88,6 +88,12 @@ North star: "Sentinel refuses credential access, exfiltration, privilege escalat
 
 ## Resolved Questions
 
+- 2026-12-01 `UserPolicyIsInTheFloor` serves `my-own-locations-are-protected`, and not the two stories its line named.
+  Decided with the user.
+
+- 2026-12-01 `SessionsWithoutTheHooksAreRefused` serves `a-nested-session-keeps-my-configuration`, and not `my-policy-cannot-weaken-sentinel`.
+  Decided with the user.
+
 - 2026-12-01 A word that holds an ANSI-C escape bash 3.2 decodes another way than bash 4 and later is unresolvable, and a path hook sees the word each version passes: `shell-lexing` `AWordTheShellRewritesIsResolvedOrRefused` gains a scenario.
   Decided with the user.
 

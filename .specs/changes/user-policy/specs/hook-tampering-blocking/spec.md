@@ -8,7 +8,7 @@
 
 The system SHALL refuse a Bash command that starts a supported harness's session with its hooks or plugins switched off, with a plugin loaded in place of an installed one, or with a configuration location other than the one the intercepting session reads.
 
-Serves: my-policy-cannot-weaken-sentinel, a-nested-session-keeps-my-configuration
+Serves: a-nested-session-keeps-my-configuration
 
 A session started that way runs the agent's work with no Sentinel hook, or without the declarations the user wrote, so it escapes guardrails for as long as it runs.
 One approval would grant that for every call the session makes, so the decision is a refusal, as for privilege escalation; the user can still start such a session in their own terminal.
