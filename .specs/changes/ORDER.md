@@ -1,6 +1,6 @@
 # Change order
 
-Last reviewed: 2026-12-01 (`user-policy-widening` stubbed)
+Last reviewed: 2026-12-01
 
 This file lists the active changes whose order matters, and why.
 Refer to a change by its directory name, never by its position in a list.
@@ -8,18 +8,15 @@ Update this file when a change is proposed, archived, or reordered.
 
 ## Priority
 
-`user-policy` is the next change to apply.
-Cut `plugin-v0.1.0` and `pi-v0.1.0` after it.
+Cut `plugin-v0.1.0` and `pi-v0.1.0` before the next change is applied.
 
 ## Sequence
 
 | Change                              | Starts after                       |
 | ----------------------------------- | ---------------------------------- |
-| `user-policy`                       | (none)                             |
 | `multi-line-command-lexing`         | (none)                             |
 | `single-command-rule-engine`        | `multi-line-command-lexing` synced |
-| `user-policy-widening`              | `user-policy` synced               |
-| `program-semantics-table`           | `user-policy` applied              |
+| `program-semantics-table`           | (none)                             |
 | `recursive-credential-read-refusal` | `program-semantics-table` synced   |
 | `script-content-judging`            | `program-semantics-table` synced   |
 
@@ -29,15 +26,6 @@ Cut `plugin-v0.1.0` and `pi-v0.1.0` after it.
 
 - **After `multi-line-command-lexing` (rework):** with the lexer able to read newline commands, this change reads every command through the lexer and drops its quote-splice rewrite.
   In the other order it keeps the rewrite for newline commands, and `multi-line-command-lexing` retires the rewrite afterward.
-
-### `user-policy-widening`
-
-- **After `user-policy` (capability):** this change modifies `guarded-path-declarations` `UserPolicyNeverWeakensAVerdict`, which `user-policy` adds, and uses its policy file and loader.
-
-### `program-semantics-table`
-
-- **After `user-policy` (rework):** `user-policy` splits each harness's `environment` list in `tool-vocabulary.toml` into two lists, and this change moves that harness command table into its program catalog.
-  In the other order `user-policy` splits the list inside the catalog this change built.
 
 ### `recursive-credential-read-refusal`
 
@@ -62,8 +50,8 @@ The change that lands second builds on what the first left.
 
 - The program-reading helpers in `bash_commands.py`: `single-command-rule-engine` and `program-semantics-table`.
   `program-semantics-table` owns the privilege-escalation rule, and `single-command-rule-engine` does not add its own.
-- The readers that find a segment's program in `shell_words.py` and `bash_commands.py`: `user-policy`, `multi-line-command-lexing`, and `program-semantics-table`.
-  `user-policy` makes each reader skip an assignment whose value holds an expansion; a reader that a later change adds does the same.
+- The readers that find a segment's program in `shell_words.py` and `bash_commands.py`: `multi-line-command-lexing` and `program-semantics-table`.
+  Each reader skips an assignment whose value holds an expansion; a reader that a later change adds does the same.
 
 ## Not scheduled
 
@@ -74,6 +62,8 @@ The change that lands second builds on what the first left.
 
 ## Independent
 
+- `user-policy-widening`
+- `codex-session-start-errors`
 - `pi-subagent-enforcement`
 - `path-directory-guarding`
 - `windows-support`
