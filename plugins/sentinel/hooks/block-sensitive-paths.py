@@ -70,7 +70,9 @@ def _credential_alternation(paths) -> str:
     parts = []
     for path in paths:
         relative = path.removeprefix("~/")
-        parts.append(re.escape(relative).replace(r"\*", r"[^/\\]*").replace("/", r"[/\\]"))
+        expression = re.escape(relative).replace("/", r"[/\\]")
+        # A `**` segment matches any number of directories, and a `*` any characters of one segment.
+        parts.append(expression.replace(r"\*\*[/\\]", r"(?:[^/\\]*[/\\])*").replace(r"\*", r"[^/\\]*"))
     return "|".join(parts)
 
 

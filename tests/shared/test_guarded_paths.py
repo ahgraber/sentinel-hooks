@@ -160,6 +160,18 @@ class TestRepositoryContainment:
         assert repo_root_of(str(target)) == str(workspace)
         assert bool(guarded.contains(str(target))) is True
 
+    def test_a_jujutsu_workspace_colocated_with_git_is_one_repository(
+        self, guarded: GuardedLocations, tmp_path: Path
+    ) -> None:
+        """Validates: JujutsuWorkspaceColocatedWithGit."""
+        workspace = tmp_path / "workspace"
+        (workspace / "plugins" / "sentinel" / "hooks").mkdir(parents=True)
+        (workspace / ".jj").mkdir()
+        (workspace / ".git").mkdir()
+        target = workspace / "plugins" / "sentinel" / "hooks" / "x.py"
+        assert repo_root_of(str(target)) == str(workspace)
+        assert bool(guarded.contains(str(target))) is True
+
     def test_the_same_shape_outside_a_repository_is_not_guarded(
         self, guarded: GuardedLocations, tmp_path: Path
     ) -> None:

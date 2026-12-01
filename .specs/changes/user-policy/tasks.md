@@ -88,7 +88,17 @@
 
 - [x] 8.14 In `shell_words.py`, read a word that holds an ANSI-C escape bash versions decode differently as unresolvable, with the word each version passes among its paths, and give a here-document delimiter that holds one no reading; test each such escape in `tests/shared/test_shell_words.py`, both decoders against a real bash of each version in `tests/shared/test_ansi_c_decoding.py`, and a protected file behind one in `tests/shared/test_project_start_up_files.py` (`AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable`).
 
+- [x] 8.15 In `block-sensitive-paths.py`, read a `**` segment of a block path as any number of directories; test a block path with `**` and one with `*` through the hook at each depth, under the home and in a copy elsewhere, in `tests/shared/test_user_policy_hooks.py` (`GlobForms`).
+
+- [x] 8.16 Test a here-document delimiter that bash versions decode differently in `tests/shared/test_shell_words.py`, a launcher behind an assignment that does not resolve in `tests/shared/test_tamper_gate.py`, and the session check inside a Git checkout, a Jujutsu workspace, and a plain directory in `tests/shared/test_session_tool_checks.py`.
+
+- [x] 8.17 Test through the hooks: a shipped block path beside a valid user policy in `tests/shared/test_user_policy_hooks.py`; a removed location variable under each agent in the same file (`LocationVariableRemoved`); a shipped start-up entry in a directory above the session's directory in `tests/shared/test_project_start_up_files.py`; and a Jujutsu workspace colocated with Git in `tests/shared/test_guarded_paths.py` (`JujutsuWorkspaceColocatedWithGit`).
+
 ## 9. Checks
 
 - [x] 9.1 Measure one hook call that writes, with and without a user policy of 20 declarations, and record both times in `design.md` Risks.
 - [x] 9.2 Run the full test suite and every hook in `.pre-commit-config.yaml` on the changed files.
+
+## 10. Follow-up
+
+- [ ] 10.1 Propose a change that shows a Codex user the text of each error the session check reports.

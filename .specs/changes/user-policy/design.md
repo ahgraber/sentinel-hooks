@@ -13,6 +13,9 @@
   `standalone-plugin-distribution` recorded this as a limit on 2026-11-20 and deferred the fix to this change.
 - `harness_commands._assigned` refuses a nested session on the name of an assigned variable alone.
   The names are the `environment` list of each `[harness-commands.<harness>]` table in `tool-vocabulary.toml`.
+- Commit `b655c65` made every reader skip an assignment whose value does not resolve when it looks for a segment's program, so `FOO="$BAR" claude --bare` names `claude`.
+  The fix brings the code into line with baseline `shell-lexing`, and it applies to every hook, not only to the nested-session check.
+  This change records it through `NestedSessionBehindAnAssignment` and changes no other requirement for it.
 - The hooks run in the harness's process environment.
   The shell that runs a Bash command can hold other values, because a harness can start that shell from the user's profile.
 - Claude Code, Copilot CLI, VS Code, and Pi install a plugin by copying it, and run no Sentinel code at install.
@@ -269,6 +272,41 @@ The user policy makes `{repo}/` a form a user writes, so the notation is settled
 Each keyword is one word, as the user chose on 2026-12-01.
 The user policy accepts `~/` and `{repo}/` only.
 
+### Decision: AnEscapeBashVersionsDecodeDifferentlyCarriesBothReadings
+
+**Chosen:** the lexer decodes each ANSI-C quote twice, as bash 3.2 does and as bash 4 and later do.
+Where the two results differ, the word is unresolvable, its value is the word bash 4 and later pass, and its paths hold both words.
+A here-document delimiter that decodes two ways has no reading.
+The escapes that differ are `\u`, `\U`, `\c?`, `\c` before an escaped backslash, and a `\c` that ends the quote.
+The user approved the change to `AWordTheShellRewritesIsResolvedOrRefused` on 2026-12-01.
+
+**Rationale:** macOS ships bash 3.2 as `/bin/bash`, and the hook cannot tell which bash runs the command.
+The requirement already makes a word unresolvable where the hook cannot tell how bash expands it.
+A path hook judges every path of an unresolvable word, so neither reading hides a protected file.
+
+**Alternatives considered:**
+
+- Judge the word as written only: bash 4 and later read `$'.\u0065nv'` as `.env`, and the written text does not hold that name, so the read would proceed.
+- Keep one reading and record the other as a limit: an agent that runs macOS `/bin/bash` would pass a program a name the hook did not judge.
+- Warn at session start when the shell is older than bash 4: only Claude Code states its shell to the hook.
+
+### Decision: EachRequirementNamesTheStoryItDelivers
+
+**Chosen:** the `Serves:` line of two requirements names another story than the proposal commit gave it.
+`SessionsWithoutTheHooksAreRefused` serves `a-nested-session-keeps-my-configuration`.
+`UserPolicyIsInTheFloor` serves `my-own-locations-are-protected`.
+Neither edit changes behavior.
+The user approved both on 2026-12-01.
+
+**Rationale:** `SessionsWithoutTheHooksAreRefused` states the story `a-nested-session-keeps-my-configuration` as a rule, and no other requirement served that story.
+`UserPolicyIsInTheFloor` asks before an agent writes the user policy, so an agent cannot remove a protection the user wrote, which is what `my-own-locations-are-protected` asks.
+Neither requirement limits what the policy file may hold, which is what `my-policy-cannot-weaken-sentinel` asks, and `UserPolicyIsInTheFloor` does not report a file that fails to load.
+
+**Alternatives considered:**
+
+- Keep the stories the proposal commit named: `a-nested-session-keeps-my-configuration` would have no requirement, and two requirements would name stories they do not deliver.
+- Name both the old and the new stories: the line would still claim a story the requirement does not deliver.
+
 ## Architecture
 
 ```text
@@ -311,6 +349,9 @@ tool-vocabulary.toml [harness-commands.*]
 
 ## Spec Changes
 
+- **Change:** path-matching: add scenario `JujutsuWorkspaceColocatedWithGit` to `ARepositoryIsAGitOrJujutsuCheckout`.
+  **Source:** upstream: the user's decision on 2026-12-01 to support a Jujutsu workspace colocated with Git, and the requirement's own text, "with or without `.git` beside it" **Rationale:** no scenario put both markers in one directory.
+  **Approved by user:** 2026-12-01
 - **Change:** shell-lexing: `AWordTheShellRewritesIsResolvedOrRefused` reads a word that holds an ANSI-C escape bash versions decode differently as unresolvable, with the word each version passes among its paths; add scenario `AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable`.
   **Source:** upstream: the requirement's first sentences, which make a word unresolvable where the hook cannot tell how bash expands it **Rationale:** the test suite ran with bash 3.2 first on `PATH` and showed four escapes that it decodes another way than bash 4 and later; an agent that runs macOS `/bin/bash` then passes a program a name the hook did not judge.
   A word judged only as written would hide `$'.\u0065nv'` from bash 4 and later, which read it as `.env`, so the word carries both readings.
@@ -324,3 +365,13 @@ tool-vocabulary.toml [harness-commands.*]
 - **Change:** hook-tampering-blocking: add scenario `NestedSessionBehindAnAssignment` to `SessionsWithoutTheHooksAreRefused`.
   **Source:** upstream: the requirement's first sentence, which refuses every command that starts a session with its hooks off **Rationale:** an assignment before the program does not change which program runs.
   **Approved by user:** 2026-11-29
+
+## Verification Overrides
+
+- **Finding:** `PolicyLoadFailureDoesNotStopTheReport`: Codex users see none of the report on a load failure (verify run 2026-12-01-132648-7ecfd2c, WARNING).
+  **Stage:** verify **Reason:** Codex shows "Hook failed" and no text for a session-start hook that exits 1 or 2, for every error the session check reports, so the route cannot be changed for this requirement alone.
+  The first mutating call is refused with the file named.
+  The user chose on 2026-11-30 to record the limit and to change the Codex route in a separate change.
+  **Constraints:** the report keeps its content and its exit status on every agent; no test of the report is removed or loosened for Codex.
+  **Follow-up task:** 10.1 Propose a change that shows a Codex user the text of each error the session check reports.
+  **Approved by:** user **Recorded:** 2026-12-01

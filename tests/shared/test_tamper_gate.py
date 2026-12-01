@@ -1068,6 +1068,11 @@ class TestSessionsWithoutTheHooksAreRefused:
             ),
             pytest.param("pi -e./runner.ts", id="value-attached-to-a-short-switch"),
             pytest.param('FOO="$BAR" claude --bare -p "fix the tests"', id="NestedSessionBehindAnAssignment"),
+            pytest.param('FOO="$BAR" env claude --bare -p x', id="launcher-behind-an-assignment"),
+            pytest.param('FOO="$BAR" timeout 5 claude --bare -p x', id="wrapper-behind-an-assignment"),
+            pytest.param(
+                'FOO="$BAR" env CLAUDE_CODE_SIMPLE=1 claude -p x', id="variable-through-env-behind-an-assignment"
+            ),
             pytest.param(
                 'XDG_CONFIG_HOME=/tmp/empty claude -p "fix the tests"; XDG_CONFIG_HOME="$HOME/.config"',
                 id="LocationVariableMovedAndRestored",

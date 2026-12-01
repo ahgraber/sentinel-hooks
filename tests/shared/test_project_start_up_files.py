@@ -94,6 +94,18 @@ class TestProjectStartUpFilesAreInTheFloor:
         assert decide(home, checkout, "Bash", {"command": "mv packages/api/.pi packages/api/.kept"}) == ASKS
         assert decide(home, checkout, "Bash", {"command": "mv packages/api packages/web"}) == PROCEEDS
 
+    @pytest.mark.parametrize(
+        "name", [".mcp.json", ".vscode/tasks.json", ".claude/settings.json", ".codex/config.toml"]
+    )
+    def test_a_write_in_a_directory_above_the_working_directory_asks(
+        self, home: Path, plain_directory: Path, name: str
+    ) -> None:
+        """Outside a checkout, the floor covers the working directory and each directory above it."""
+        session = plain_directory / "packages" / "api"
+        session.mkdir(parents=True)
+        assert decide(home, session, "Write", {"file_path": str(plain_directory / name)}) == ASKS
+        assert decide(home, session, "Write", {"file_path": str(plain_directory / "AGENTS.md")}) == PROCEEDS
+
     def test_a_shell_command_that_creates_an_extension_asks(self, home: Path, checkout: Path) -> None:
         command = f"cp {checkout}/draft.ts {checkout}/.pi/extensions/added.ts"
         assert decide(home, checkout, "Bash", {"command": command}) == ASKS
