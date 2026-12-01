@@ -41,6 +41,8 @@ The shell builds the words a program receives after the hook has counted them, a
 `{--output=/tmp/out,FILE}`, `${UNSET:---output=/tmp/out} FILE`, `?-output=/tmp/out FILE`, and `$'\x2d\x2doutput=/tmp/out' FILE` each reach a program as the option the same command is gated for when it is written plainly.
 
 Quoting is resolved, ANSI-C quoting included, because what a quoted word stands for follows from the text.
+An ANSI-C escape that bash versions decode differently is the exception: a word that holds one is unresolvable, and a path hook sees the word each version passes.
+Bash 3.2, which macOS ships as `/bin/bash`, keeps `\u` and `\U` as written and gives `\c?` another character than bash 4 and later do, so the text does not say what the program receives.
 Tilde is resolved against the home the hook runs under, and so is `$HOME` or `${HOME}` at the start of a word, which bash expands to the same directory.
 After a command assigns `HOME`, both are unresolvable, because the home the hook runs under is no longer the one bash uses.
 Pathname expansion is resolved against each directory the segment may run in, and a pattern matching nothing stays as written, which is what bash does with `nullglob` unset.
@@ -60,6 +62,13 @@ Otherwise, the syntax that stops the hook from judging a word would also hide th
 - **GIVEN** a word in any quoting form, ANSI-C quoting included
 - **WHEN** a path hook judges the command
 - **THEN** the hook judges the characters the shell would pass
+
+#### Scenario: AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable
+
+- **GIVEN** a word in ANSI-C quoting that holds `\u0041`, which bash 3.2 passes as written and bash 4 and later pass as `A`
+- **WHEN** a hook reads the command
+- **THEN** the word is unresolvable
+- **AND** a path hook sees both the word bash 3.2 passes and the word bash 4 and later pass
 
 #### Scenario: APatternIsResolvedByWhatItMatches
 
