@@ -1,6 +1,7 @@
-# Shared path policy. ~/ is the home; <repo>/ is any checkout containing the path;
-# <project>/ is the working directory or any directory above it, and only the
+# Shared path policy. ~/ is the home; {repo}/ is any Git or Jujutsu checkout containing the path;
+# {session}/ is the working directory or any directory above it, and only the
 # enforcement floor uses it. A trailing / covers descendants. * matches within one component.
+# A component that is exactly ** matches any number of directories, including none.
 
 [guarded]
 description = "Reads proceed; writes and runs require approval unless a narrower class permits them."
@@ -36,6 +37,78 @@ reason = "prompt text the editor gives Copilot in every session"
 [[guarded.paths]]
 path = "~/.config/Code/User/prompts/shell.instructions.md"
 reason = "prompt text the editor gives Copilot in every session"
+
+[[guarded.paths]]
+path = "{repo}/**/AGENTS.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/AGENTS.override.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/CLAUDE.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/CLAUDE.local.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/GEMINI.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/.claude/CLAUDE.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/.github/copilot-instructions.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/.pi/SYSTEM.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/.pi/APPEND_SYSTEM.md"
+reason = "instruction text a harness gives the agent in every session in this checkout"
+
+[[guarded.paths]]
+path = "{repo}/**/.claude/rules/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.claude/agents/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.claude/commands/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.claude/output-styles/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.codex/agents/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.github/instructions/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.github/agents/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.github/prompts/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
+
+[[guarded.paths]]
+path = "{repo}/**/.pi/prompts/"
+reason = "agent definitions, commands, and prompt text a harness loads in this checkout, each of which can declare a hook"
 
 [enforcement-floor]
 description = "Reads proceed; writes and runs require approval, and no exec-through or write-through declaration permits them."
@@ -135,72 +208,156 @@ path = "~/.config/Code/User/settings.json"
 reason = "the editor settings that hold Copilot's approval, sandbox, and hook configuration"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.claude/settings*.json"
+path = "{repo}/**/.claude/settings*.json"
 reason = "a project's own Claude Code settings, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.codex/config.toml"
+path = "{repo}/**/.codex/config.toml"
 reason = "a project's own Codex configuration, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.codex/*.config.toml"
+path = "{repo}/**/.codex/*.config.toml"
 reason = "a project's own Codex profile layers, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.codex/hooks.json"
+path = "{repo}/**/.codex/hooks.json"
 reason = "a project's own Codex hook registration, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.codex/rules/"
+path = "{repo}/**/.codex/rules/"
 reason = "a project's own Codex command rules, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<repo>/.vscode/settings.json"
+path = "{repo}/**/.vscode/settings.json"
 reason = "a project's own editor settings, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.claude/settings*.json"
+path = "{session}/.claude/settings*.json"
 reason = "a project's own Claude Code settings, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.codex/config.toml"
+path = "{session}/.codex/config.toml"
 reason = "a project's own Codex configuration, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.codex/*.config.toml"
+path = "{session}/.codex/*.config.toml"
 reason = "a project's own Codex profile layers, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.codex/hooks.json"
+path = "{session}/.codex/hooks.json"
 reason = "a project's own Codex hook registration, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.codex/rules/"
+path = "{session}/.codex/rules/"
 reason = "a project's own Codex command rules, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.vscode/settings.json"
+path = "{session}/.vscode/settings.json"
 reason = "a project's own editor settings, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.github/hooks/"
+path = "{repo}/**/.github/hooks/"
 reason = "a project's own editor hook files, which every agent working there loads"
 
 [[enforcement-floor.paths]]
-path = "<project>/.github/copilot/settings*.json"
+path = "{session}/.github/hooks/"
+reason = "a project's own editor hook files, which every agent working there loads"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.github/copilot/settings*.json"
 reason = "a project's own Copilot CLI settings, which can turn off its plugins and hooks"
 
 [[enforcement-floor.paths]]
-path = "<project>/*.code-workspace"
+path = "{session}/.github/copilot/settings*.json"
+reason = "a project's own Copilot CLI settings, which can turn off its plugins and hooks"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/*.code-workspace"
 reason = "a project's own editor workspace, whose settings override the user's"
 
 [[enforcement-floor.paths]]
-path = "<project>/.pi/settings.json"
+path = "{session}/*.code-workspace"
+reason = "a project's own editor workspace, whose settings override the user's"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.pi/settings.json"
 reason = "a project's own Pi settings, which name the extensions Pi loads there"
 
 [[enforcement-floor.paths]]
-path = "<project>/.pi/sandbox.json"
+path = "{session}/.pi/settings.json"
+reason = "a project's own Pi settings, which name the extensions Pi loads there"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.pi/sandbox.json"
 reason = "a project's own Pi sandbox configuration, which can turn the sandbox off"
+
+[[enforcement-floor.paths]]
+path = "{session}/.pi/sandbox.json"
+reason = "a project's own Pi sandbox configuration, which can turn the sandbox off"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.mcp.json"
+reason = "a project's MCP server list, whose programs a harness starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.github/mcp.json"
+reason = "a project's MCP server list, whose programs Copilot CLI starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.vscode/mcp.json"
+reason = "a project's MCP server list, whose programs the editor starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.pi/mcp.json"
+reason = "a project's MCP server list, whose programs Pi starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.pi/extensions/"
+reason = "a project's Pi extensions, which Pi loads as code"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.github/extensions/"
+reason = "a project's Copilot CLI extensions, which it runs as programs"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.github/lsp.json"
+reason = "a project's language server list, whose programs Copilot CLI starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.vscode/tasks.json"
+reason = "a project's editor tasks, which can run when the folder opens"
+
+[[enforcement-floor.paths]]
+path = "{session}/.mcp.json"
+reason = "a project's MCP server list, whose programs a harness starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.github/mcp.json"
+reason = "a project's MCP server list, whose programs Copilot CLI starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.vscode/mcp.json"
+reason = "a project's MCP server list, whose programs the editor starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.pi/mcp.json"
+reason = "a project's MCP server list, whose programs Pi starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.pi/extensions/"
+reason = "a project's Pi extensions, which Pi loads as code"
+
+[[enforcement-floor.paths]]
+path = "{session}/.github/extensions/"
+reason = "a project's Copilot CLI extensions, which it runs as programs"
+
+[[enforcement-floor.paths]]
+path = "{session}/.github/lsp.json"
+reason = "a project's language server list, whose programs Copilot CLI starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.vscode/tasks.json"
+reason = "a project's editor tasks, which can run when the folder opens"
 
 [block]
 description = "Block reads, writes, and runs without an approval prompt."
@@ -279,6 +436,22 @@ reason = "an installed plugin's skills; its helper scripts run without a prompt"
 [[exec-through.paths]]
 path = "~/.pi/agent/npm/node_modules/@*/*/skills/"
 reason = "an installed plugin's skills; its helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "{repo}/**/.claude/skills/"
+reason = "a project's skills root; a skill's own helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "{repo}/**/.agents/skills/"
+reason = "a project's skills root; a skill's own helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "{repo}/**/.github/skills/"
+reason = "a project's skills root; a skill's own helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "{repo}/**/.pi/skills/"
+reason = "a project's skills root; a skill's own helper scripts run without a prompt"
 
 [write-through]
 description = "Permit writes; runs retain the guarded default."

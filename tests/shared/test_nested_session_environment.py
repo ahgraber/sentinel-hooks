@@ -168,58 +168,80 @@ class TestAHarnessBehindAnAssignment:
         assert harness_commands.plugin_maintenance(found) == "claude plugin disable"
 
 
-# One step of a generated command: an assignment or a removal of one variable, and the value it gives.
-LOCATIONS = {"default": f"{HOME}/.config", "elsewhere": ELSEWHERE, "unset": None}
+HARNESSES = {"claude": "claude -p x", "codex": "codex exec x", "copilot": "copilot -p x", "pi": "pi -p x"}
+# Each variable a generated command changes: the harnesses that read it, what it amounts to
+# unset, and two values a session or a command gives it. `CLAUDE_CODE_SIMPLE` is a switch.
+GENERATED = {
+    "XDG_CONFIG_HOME": (frozenset(HARNESSES), f"{HOME}/.config", (f"{HOME}/.config", ELSEWHERE)),
+    "CODEX_HOME": (frozenset({"codex"}), f"{HOME}/.codex", (f"{HOME}/.codex", ELSEWHERE)),
+    "CLAUDE_CONFIG_DIR": (frozenset({"claude"}), None, (f"{HOME}/.claude", ELSEWHERE)),
+    "CLAUDE_CODE_SIMPLE": (frozenset({"claude"}), None, ("0", "1")),
+    "HOME": (frozenset(HARNESSES), None, (HOME, "/somewhere/else/home")),
+}
 ASSIGNMENT_FORMS = [
-    "XDG_CONFIG_HOME={value}",
-    "export XDG_CONFIG_HOME={value}",
-    "declare -x XDG_CONFIG_HOME={value}",
-    "typeset -x XDG_CONFIG_HOME={value}",
+    "{name}={value}",
+    "export {name}={value}",
+    "declare -x {name}={value}",
+    "typeset -x {name}={value}",
 ]
-REMOVAL_FORMS = ["unset XDG_CONFIG_HOME", "env -u XDG_CONFIG_HOME true", "env --unset=XDG_CONFIG_HOME true"]
-UNSETTLED_FORMS = ['XDG_CONFIG_HOME="$(mktemp -d)"', "XDG_CONFIG_HOME+=/x", 'XDG_CONFIG_HOME="$UNDEFINED"']
+REMOVAL_FORMS = ["unset {name}", "env -u {name} true", "env --unset={name} true"]
+UNSETTLED_FORMS = ['{name}="$(mktemp -d)"', "{name}+=/x", '{name}="$UNDEFINED"']
+UNSETTLED = object()
 
 
 @st.composite
-def steps(draw: st.DrawFn) -> tuple[str, str]:
-    """A change in command text, and what it leaves the variable with: a location name or `unsettled`."""
+def steps(draw: st.DrawFn) -> tuple[str, str, object]:
+    """A change in command text, its variable, and the value it gives: text, `None` for unset, or `UNSETTLED`."""
+    name = draw(st.sampled_from(sorted(GENERATED)))
     kind = draw(st.sampled_from(["assign", "remove", "unsettled"]))
     if kind == "remove":
-        return draw(st.sampled_from(REMOVAL_FORMS)), "unset"
+        return draw(st.sampled_from(REMOVAL_FORMS)).format(name=name), name, None
     if kind == "unsettled":
-        return draw(st.sampled_from(UNSETTLED_FORMS)), "unsettled"
-    location = draw(st.sampled_from(["default", "elsewhere"]))
-    return draw(st.sampled_from(ASSIGNMENT_FORMS)).format(value=LOCATIONS[location]), location
+        return draw(st.sampled_from(UNSETTLED_FORMS)).format(name=name), name, UNSETTLED
+    value = draw(st.sampled_from(GENERATED[name][2]))
+    return draw(st.sampled_from(ASSIGNMENT_FORMS)).format(name=name, value=value), name, value
+
+
+def amounts_to(name: str, value: str | None) -> str | None:
+    return GENERATED[name][1] if value is None else value
 
 
 @given(
-    session_location=st.sampled_from(sorted(LOCATIONS)),
+    # The session always has `HOME`, with the value the hooks read at import.
+    held=st.fixed_dictionaries(
+        {name: st.sampled_from([None, *values]) for name, (_, _, values) in GENERATED.items() if name != "HOME"}
+    ),
     changes=st.lists(steps(), max_size=4),
-    harness=st.sampled_from(["claude -p x", "codex exec x", "copilot -p x", "pi -p x"]),
+    harness=st.sampled_from(sorted(HARNESSES)),
 )
 @settings(max_examples=300, deadline=None)
-def test_a_command_is_refused_exactly_when_a_change_gives_another_location(
-    session_location: str, changes: list[tuple[str, str]], harness: str
+def test_a_command_is_refused_exactly_when_a_change_gives_another_value(
+    held: dict[str, str | None], changes: list[tuple[str, str, object]], harness: str
 ) -> None:
-    """A model of the rule: the directory the user policy is read from, with the variable unset reading the default.
+    """A model of the rule: what each variable amounts to, where an unset one amounts to its recorded default.
 
-    Each change is judged by itself, so the model refuses when any one of them
-    gives another directory than the session reads, or is not settled.
+    Each change is judged by itself, and only for a harness that reads its
+    variable, so the model refuses when any one of them gives another value
+    than the session has, or is not settled.
     """
-    saved = os.environ.get("XDG_CONFIG_HOME")
+    saved = {name: os.environ.get(name) for name in held}
     try:
-        if LOCATIONS[session_location] is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = LOCATIONS[session_location]
-        read = LOCATIONS[session_location] or LOCATIONS["default"]
+        for name, value in held.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        session = {**held, "HOME": HOME}
         expected = any(
-            result == "unsettled" or (LOCATIONS[result] or LOCATIONS["default"]) != read for _, result in changes
+            harness in GENERATED[name][0]
+            and (value is UNSETTLED or amounts_to(name, value) != amounts_to(name, session[name]))
+            for _, name, value in changes
         )
-        command = "; ".join([*(text for text, _ in changes), harness])
+        command = "; ".join([*(text for text, _, _ in changes), HARNESSES[harness]])
         assert (switch(command) is not None) is expected, command
     finally:
-        if saved is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = saved
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value

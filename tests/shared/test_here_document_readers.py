@@ -95,6 +95,7 @@ def test_cat_keeps_its_body_as_data_beside_redirections_and_later_commands(after
         ("timeout 5 tee out", ""),
         ("command cat", ""),
         ("PATH=/tmp/x tee out", ""),
+        ('PATH="$elsewhere" tee out', ""),
         ("GIT_EDITOR=sh git commit -F -", ""),
         ("/usr/bin/tee out", ""),
         # A git or gh form that may run the message, or names no record.

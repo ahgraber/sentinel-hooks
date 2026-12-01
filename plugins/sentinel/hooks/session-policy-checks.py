@@ -21,7 +21,7 @@ from json_records import parse_json
 SYSTEM_MESSAGE_AGENTS = frozenset({CLAUDE, CODEX, PI})
 # `COPILOT` names VS Code and Copilot CLI. VS Code shows the user none of a session hook's output and
 # gives the model its `additionalContext`, so the model is asked to pass the report on. Copilot CLI
-# shows the user nothing and gives the model nothing.
+# shows the user nothing on exit 0 and gives the model nothing.
 RELAY_REQUEST = (
     "Sentinel's session check found the settings below. Tell the user each warning in full in your next reply."
 )
@@ -92,7 +92,8 @@ def main() -> int:
         warnings.append(f"configuration-floor.toml could not be read: {exc}. No harness settings were checked.")
     report = "\n".join(f"Warning: {warning}" for warning in warnings)
     if errors:
-        # A policy file that did not load is an error exit, and a harness shows that exit's standard error.
+        # A policy file that did not load is an error exit. Claude Code, Copilot CLI, and Pi show that
+        # exit's standard error; Codex shows only that the hook failed.
         print("\n".join(filter(None, [report, *(f"Error: {error}" for error in errors)])), file=sys.stderr)
         return 2
     if report:

@@ -313,7 +313,7 @@ def test_a_stand_in_in_managed_settings_counts_as_set(world) -> None:
 
 def test_an_unset_setting_with_several_unsafe_values_names_none_as_the_default(tmp_path) -> None:
     """Only a single `is` value is known to be the default, so with several the report says "a value"."""
-    harness = {"name": "Copilot CLI", "files": [{"scope": "user", "path": "{home}/settings.json"}]}
+    harness = {"name": "Copilot CLI", "files": [{"scope": "user", "path": "{agent}/settings.json"}]}
     value = {"key": "mode", "is": ["a", "b"], "effect": "lets a model answer", "set-to": "manual"}
 
     sentence = configuration_floor._unset_report(harness, value, tmp_path)
@@ -507,11 +507,11 @@ FLOOR_DEFECTS = {
     ),
     "an-unset-with-no-user-file": (
         lambda h: h["copilot"].update(files=[file for file in h["copilot"]["files"] if file["scope"] != "user"]),
-        "no `user` settings file under `{home}`",
+        "no `user` settings file under `{agent}`",
     ),
     "an-unset-whose-user-file-is-not-under-home": (
         lambda h: [file.update(path="/etc/copilot.json") for file in h["copilot"]["files"] if file["scope"] == "user"],
-        "no `user` settings file under `{home}`",
+        "no `user` settings file under `{agent}`",
     ),
     "unknown-evidence": (lambda h: h["claude"]["values"][0].update(evidence="guess"), "unknown evidence `guess`"),
     "an-unknown-format": (lambda h: h["claude"].update(format="yaml"), "unknown format `yaml`"),

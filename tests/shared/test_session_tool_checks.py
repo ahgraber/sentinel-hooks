@@ -118,23 +118,41 @@ def test_a_shell_warning_is_still_reported_when_the_manifest_cannot_be_loaded(se
     assert "guarded-paths.toml could not be loaded" in result.stderr
 
 
+@pytest.mark.parametrize("agent", ["claude", "codex", "copilot", "pi"])
 @pytest.mark.parametrize("broken", [("manifest",), ("user policy",), ("manifest", "user policy")])
-def test_a_policy_file_that_does_not_load_does_not_stop_the_settings_report(session, broken):
+def test_a_policy_file_that_does_not_load_does_not_stop_the_settings_report(session, broken, agent):
     """Validates: ShippedManifestFailsToLoad, UserPolicyFailsToLoad, BothPolicyFilesFailToLoad."""
     _, home, _ = session
     (home / ".codex").mkdir()
-    (home / ".codex" / "config.toml").write_text("[features]\nhooks = false\n")
+    settings = home / ".codex" / "config.toml"
+    settings.write_text("[features]\nhooks = false\n")
     user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
     if "user policy" in broken:
         user_policy.parent.mkdir(parents=True)
         user_policy.write_text("[guarded\n")
 
-    result = run_session(session, pin="/bin/bash", defect="unparsable" if "manifest" in broken else None)
+    result = run_session(session, agent=agent, pin="/bin/bash", defect="unparsable" if "manifest" in broken else None)
 
     assert result.returncode == 2
     assert "Codex: `features.hooks` is false" in result.stderr
+    assert str(settings) in result.stderr
     assert ("Error: guarded-paths.toml could not be loaded" in result.stderr) is ("manifest" in broken)
     assert (f"Error: the user policy {user_policy}" in result.stderr) is ("user policy" in broken)
+
+
+def test_a_user_block_declaration_at_a_grant_is_reported_as_a_conflict(session):
+    """Validates: UserDeclarationReachesEveryConsumer."""
+    _, home, data = session
+    data["write-through"]["paths"] = ["~/memory/"]
+    user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
+    user_policy.parent.mkdir(parents=True)
+    user_policy.write_text('[[block.paths]]\npath = "~/memory/"\nreason = "mine"\n')
+
+    result = run_session(session, pin="/bin/bash")
+
+    assert result.returncode == 0
+    assert "write-through declaration ~/memory/ conflicts with block declaration ~/memory/" in result.stderr
+    assert "Error" not in result.stderr
 
 
 def test_a_floor_file_with_a_defect_is_reported_and_the_session_proceeds(session):

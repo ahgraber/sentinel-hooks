@@ -123,7 +123,8 @@ def test_no_sentinel_file_matches_a_name_pattern() -> None:
     """
     hook = load_hook("block-sensitive-paths")
     listed = subprocess.run(
-        ["git", "ls-files", "plugins", "extensions", "tests"],
+        # Tracked files, and new files Git does not ignore, so a file is checked before it is added.
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "plugins", "extensions", "tests"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

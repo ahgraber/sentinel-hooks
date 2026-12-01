@@ -17,6 +17,17 @@ from shellprobe import ShellProbe
 
 CORPUS = json.loads((Path(__file__).parent / "corpus" / "mvdan-sh-inputs.json").read_text())
 INPUTS = [text for group in CORPUS["groups"] for text in group["inputs"]]
+# Loops that never end, so bash gives no finished run to compare with. Each other
+# input must finish: an input the probe stops at its time limit fails the test.
+ENDLESS = {
+    "until a\ndo\nb\ndone",
+    "until a; do b; done",
+    "for (( ; ; )); do foo; done",
+    "for ((;;)); do foo; done",
+    "for ((i = 0; ; )); do foo; done",
+    "for ((i = 0;;)); do foo; done",
+}
+RUNNABLE = [text for text in INPUTS if text not in ENDLESS]
 
 
 @pytest.fixture(scope="module")
@@ -37,6 +48,7 @@ def test_the_corpus_is_loaded():
     """Guards the corpus itself: an empty one would make every check below vacuous."""
     assert len(INPUTS) > 500
     assert sum("\n" in text for text in INPUTS) > 100
+    assert set(INPUTS) >= ENDLESS
 
 
 def test_every_program_bash_runs_for_a_corpus_input_is_in_the_reading(probe):
@@ -46,7 +58,7 @@ def test_every_program_bash_runs_for_a_corpus_input_is_in_the_reading(probe):
     classifier, not the lexer, reads what a launcher runs.
     """
     hidden = []
-    for text in INPUTS:
+    for text in RUNNABLE:
         segments = lex(text, str(probe.work))
         if segments is None:
             continue
@@ -58,7 +70,7 @@ def test_every_program_bash_runs_for_a_corpus_input_is_in_the_reading(probe):
         opaque = " ".join(word.value for segment in segments for word in segment if word.kind == "unresolvable")
         hidden.extend(
             (text, invocation.words)
-            for invocation in probe.run_allowing_loops(text, timeout=2)
+            for invocation in probe.run(text)
             if invocation.program not in visible and not re.search(rf"\b{re.escape(invocation.program)}\b", opaque)
         )
     assert not hidden, hidden
@@ -67,14 +79,14 @@ def test_every_program_bash_runs_for_a_corpus_input_is_in_the_reading(probe):
 def test_bash_passes_a_corpus_program_the_words_the_lexer_handed(probe):
     """Every program bash starts receives the tail of a segment's words: all of them, or a launcher's operand."""
     differing = []
-    for text in INPUTS:
+    for text in RUNNABLE:
         segments = lex(text, str(probe.work))
         if segments is None or any(word.kind == "unresolvable" for segment in segments for word in segment):
             continue
         expected = [tuple(word.value for word in _program_words(segment)) for segment in segments]
         differing.extend(
             (text, invocation.words)
-            for invocation in probe.run_allowing_loops(text, timeout=2)
+            for invocation in probe.run(text)
             if not any(words[len(words) - len(invocation.words) :] == invocation.words for words in expected)
         )
     assert not differing, differing

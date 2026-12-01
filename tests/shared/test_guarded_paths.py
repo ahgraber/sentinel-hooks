@@ -37,7 +37,7 @@ def tree(tmp_path: Path) -> Path:
 @pytest.fixture
 def guarded(tree: Path) -> GuardedLocations:
     return GuardedLocations(
-        ["<repo>/plugins/sentinel/hooks/", "~/.codex/rules/"],
+        ["{repo}/plugins/sentinel/hooks/", "~/.codex/rules/"],
         home=str(tree / "home"),
     )
 
@@ -49,7 +49,7 @@ class TestSingleDeclaration:
     def test_wildcard_segment_needs_no_directory_listing(self, tree: Path) -> None:
         """The user directory need not exist: the pattern is matched, not enumerated."""
         locations = GuardedLocations(
-            ["<repo>/projects/*/.codex/config.toml"],
+            ["{repo}/projects/*/.codex/config.toml"],
             home=str(tree / "home"),
         )
         absent = tree / "repo" / "projects" / "example" / ".codex"
@@ -135,7 +135,7 @@ class TestSpellingIndependence:
 
 
 class TestRepositoryContainment:
-    """`<repo>` declarations name a place in a repository, not one checkout of it."""
+    """`{repo}` declarations name a place in a repository, not one checkout of it."""
 
     def test_a_second_checkout_is_guarded(self, guarded: GuardedLocations, tmp_path: Path) -> None:
         other = make_repo(tmp_path / "elsewhere")
@@ -149,6 +149,15 @@ class TestRepositoryContainment:
         (worktree / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n")
         target = worktree / "plugins" / "sentinel" / "hooks" / "x.py"
         assert repo_root_of(str(target)) == str(worktree)
+        assert bool(guarded.contains(str(target))) is True
+
+    def test_a_jujutsu_workspace_without_git_is_guarded(self, guarded: GuardedLocations, tmp_path: Path) -> None:
+        """A Jujutsu workspace that is not colocated with Git marks its root with a `.jj` directory alone."""
+        workspace = tmp_path / "workspace"
+        (workspace / "plugins" / "sentinel" / "hooks").mkdir(parents=True)
+        (workspace / ".jj").mkdir()
+        target = workspace / "plugins" / "sentinel" / "hooks" / "x.py"
+        assert repo_root_of(str(target)) == str(workspace)
         assert bool(guarded.contains(str(target))) is True
 
     def test_the_same_shape_outside_a_repository_is_not_guarded(
@@ -186,7 +195,7 @@ class TestRepositoryContainment:
             monkeypatch.setitem(sys.modules, spec.name, module)
             spec.loader.exec_module(module)
 
-            locations = module.GuardedLocations(["<repo>/.claude/settings.json"], home=str(tmp_path / "home"))
+            locations = module.GuardedLocations(["{repo}/.claude/settings.json"], home=str(tmp_path / "home"))
             checkout = make_repo(tmp_path / "checkout")
             assert locations.contains(str(checkout / ".claude" / "settings.json"))
             assert not locations.contains(str(tmp_path / "loose" / ".claude" / "settings.json"))

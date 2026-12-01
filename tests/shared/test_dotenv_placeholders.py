@@ -23,7 +23,7 @@ def _with_exception(pattern: str) -> dict:
     [
         "apps/.env.example",
         "~/.env.example",
-        "<repo>/.env.example",
+        "{repo}/.env.example",
         ".env.*",
         ".env.ex?mple",
         "[.]env.example",

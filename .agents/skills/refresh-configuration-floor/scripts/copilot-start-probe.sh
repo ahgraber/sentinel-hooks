@@ -1,6 +1,6 @@
 #!/bin/sh
 # Find out which kind of session-start hook output Copilot CLI shows the user.
-# A plugin in Sentinel's layout runs three SessionStart hooks; each sends one marked line a different way.
+# A plugin in Sentinel's layout runs five SessionStart hooks; each sends one marked line a different way.
 # It installs into a separate Copilot home, so your own configuration is not changed.
 # Usage: sh copilot-start-probe.sh <model-id>
 set -eu
@@ -22,7 +22,9 @@ cat > "${plugin}/com.github.copilot/hooks/hooks.json" << 'EOF'
 {"hooks": {"SessionStart": [
   {"type": "command", "command": "sh \"${PLUGIN_ROOT}/a.sh\"", "timeout": 10},
   {"type": "command", "command": "sh \"${PLUGIN_ROOT}/b.sh\"", "timeout": 10},
-  {"type": "command", "command": "sh \"${PLUGIN_ROOT}/c.sh\"", "timeout": 10}
+  {"type": "command", "command": "sh \"${PLUGIN_ROOT}/c.sh\"", "timeout": 10},
+  {"type": "command", "command": "sh \"${PLUGIN_ROOT}/d.sh\"", "timeout": 10},
+  {"type": "command", "command": "sh \"${PLUGIN_ROOT}/e.sh\"", "timeout": 10}
 ]}}
 EOF
 cat > "${plugin}/a.sh" << EOF
@@ -43,6 +45,18 @@ echo ran >"${out}/c-\$\$.txt"
 echo 'PROBE-C: a line on standard error, exit 1' >&2
 exit 1
 EOF
+cat > "${plugin}/d.sh" << EOF
+#!/bin/sh
+echo ran >"${out}/d-\$\$.txt"
+echo 'PROBE-D: a line on standard error, exit 2' >&2
+exit 2
+EOF
+cat > "${plugin}/e.sh" << EOF
+#!/bin/sh
+echo ran >"${out}/e-\$\$.txt"
+printf '%s\n' '{"systemMessage": "PROBE-E: a systemMessage field, exit 2"}'
+exit 2
+EOF
 
 COPILOT_HOME="${work}/home"
 export COPILOT_HOME
@@ -50,12 +64,12 @@ copilot plugin marketplace add "${market}"
 copilot plugin install startprobe@startprobe-market
 
 cd "${work}/workspace"
-echo "=== When the session opens, note which of PROBE-A, PROBE-B, and PROBE-C you can see, and where."
+echo "=== When the session opens, note which of PROBE-A to PROBE-E you can see, and where."
 echo "=== Then type /exit."
 copilot --model "${model}" -i 'Say the word hello and stop.'
 
 echo "=== session-start hooks that ran:"
 ls "${out}"
 echo "=== probe lines in the session log:"
-grep -h -o -E '.{0,80}PROBE-[ABC][^"\\]{0,45}' "${COPILOT_HOME}"/session-state/*/events.jsonl | sort -u || echo "  none"
+grep -h -o -E '.{0,80}PROBE-[A-E][^"\\]{0,45}' "${COPILOT_HOME}"/session-state/*/events.jsonl | sort -u || echo "  none"
 echo "=== files: ${work}"

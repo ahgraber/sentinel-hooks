@@ -771,11 +771,9 @@ def test_bare_word_after_unknown_cd_is_unresolvable(lexer, shell_world):
     [
         (r"\e", "\x1b"),
         (r"\cA", "\x01"),
-        (r"\c?", "\x7f"),
         (r"\101", "A"),
         (r"\x41", "A"),
-        (r"\u0041", "A"),
-        (r"\U00000041", "A"),
+        (r"\\u0041", r"\u0041"),
         (r"\xc3\xa9", "é"),
         (r"\xff", "\udcff"),
         (r"a\0discarded", "a"),
@@ -787,6 +785,30 @@ def test_ansi_c_escapes_match_bash_characters(lexer, shell_world, body, expected
     segments = lexer.lex(f"cat $'{body}'", str(repository))
 
     assert segments[0][1].value == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "current", "legacy"),
+    [
+        (r"\c?", "\x7f", "\x1f"),
+        (r"dir/\u0041", "dir/A", r"dir/\u0041"),
+        (r"dir/\U00000041", "dir/A", r"dir/\U00000041"),
+        (r"dir/a\c", r"dir/a\c", "dir/a\\"),
+    ],
+)
+def test_an_ansi_c_escape_that_bash_versions_decode_differently_is_unresolvable(
+    lexer, shell_world, body, current, legacy
+):
+    """Validates: AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable.
+
+    `current` is the word bash 4 and later pass, and `legacy` the word bash 3.2 passes.
+    """
+    _, repository = shell_world
+
+    word = lexer.lex(f"cat $'{body}'", str(repository))[0][1]
+
+    assert (word.kind, word.value) == ("unresolvable", current)
+    assert {current, legacy} <= set(word.paths)
 
 
 def test_glob_in_command_position_has_only_one_command_word(lexer, shell_world):

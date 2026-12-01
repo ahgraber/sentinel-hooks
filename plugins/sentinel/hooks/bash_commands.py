@@ -557,7 +557,7 @@ def _keeps_here_document_as_data(segment: Segment) -> bool:
     with no assignment or wrapper before it, since either may pick another
     program; and its output does not go to another program.
     """
-    if segment.pipes_out or any(shell_words.leads_as_assignment(word) for word in segment):
+    if segment.pipes_out or any(word.kind == "assignment" for word in segment):
         return False
     words = [word for word in segment if not word.redirection]
     if not words or words[0].kind != "command":

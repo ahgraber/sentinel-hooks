@@ -62,7 +62,9 @@ def load_dispatcher() -> ModuleType:
 
 
 @pytest.fixture
-def dispatcher() -> ModuleType:
+def dispatcher(monkeypatch) -> ModuleType:
+    # `main` names the agent in the process's environment; the next test starts without the name.
+    monkeypatch.setenv("AI_HOOK_AGENT", "pi")
     return load_dispatcher()
 
 
@@ -221,7 +223,7 @@ def _declared_paths() -> list[str]:
         entry["path"] for table in manifest.values() if isinstance(table, dict) for entry in table.get("paths", [])
     ]
     declared += [entry["path"] for entry in manifest.get("exceptions", []) if "path" in entry]
-    return sorted({path.replace("<repo>/", "").replace("*", "testuser") for path in declared})
+    return sorted({path.replace("{repo}/", "").replace("*", "testuser") for path in declared})
 
 
 PI_FILE_TOOLS = {"read": "Read", "write": "Write", "edit": "Edit"}

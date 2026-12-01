@@ -27,7 +27,7 @@ It holds `[[guarded.paths]]` and `[[block.paths]]` records with the `path` and `
 A `description` key in either table is allowed, as in the shipped manifest; every other table or key is a load failure.
 Decided with the user on 2026-11-28 (location) and 2026-11-29 (tables).
 
-**Rationale:** one record form means one loader, one validator, and one set of path rules, `<repo>/` and `*` included.
+**Rationale:** one record form means one loader, one validator, and one set of path rules, `{repo}/` and `*` included.
 The same file name in both places tells a reader that the two files are read the same way.
 A location outside the plugin survives a plugin update, and a location outside every repository is one that only the user writes.
 
@@ -86,7 +86,7 @@ The floor's rules then apply with no new rule: a write asks, no grant applies, a
 
 - When `XDG_CONFIG_HOME` is set, `~/.config/sentinel/` is not in the floor, because no session with that environment reads it.
 - The removal of a directory above the user policy asks only where the user policy lies beneath the home.
-  The ancestor check reads declarations in `~/` and `<repo>/` form, so with `XDG_CONFIG_HOME=/opt/config`, `rm -r /opt/config` is not gated; `rm -r /opt/config/sentinel` is.
+  The ancestor check reads declarations in `~/` and `{repo}/` form, so with `XDG_CONFIG_HOME=/opt/config`, `rm -r /opt/config` is not gated; `rm -r /opt/config/sentinel` is.
 - For the same reason, a user declaration written as an absolute path, such as `/opt/vault/`, is not protected against the removal of a directory above it.
   The guide tells the user to write a location beneath the home in `~/` form.
 
@@ -99,6 +99,13 @@ It keeps its exit status for a load failure, and prints the settings findings be
 **Rationale:** the two checks read different files.
 `PolicyLoadFailureDoesNotStopTheReport` ends the limit `standalone-plugin-distribution` recorded on 2026-11-20.
 
+**Known limits:** Codex shows "Hook failed" and the exit status for a session-start hook that exits 1 or 2, and none of the hook's text (probe, codex-cli 0.171.0, 2026-11-30).
+A Codex user with a policy file that does not load therefore sees no reason at session start.
+The first mutating call is refused with the file named.
+The same limit holds for each error the session check reports by exit 2: a missing `uv`, `jq`, or `perl`, and a shipped manifest that does not load.
+Claude Code 2.1.330, Copilot CLI 1.0.117, and Pi show the text (same probe; `tests/pi/extension.test.mjs` for Pi).
+The user chose on 2026-11-30 to record the limit here and to change the Codex route for every session-start error in a separate change.
+
 ### Decision: NestedSessionVariablesAreComparedByEffectiveValue
 
 **Chosen:** `tool-vocabulary.toml` replaces each harness's `environment` list with two: `switch-variables`, and `location-variables`, a table from a variable's name to its default directory or to an empty string for no recorded default.
@@ -107,7 +114,8 @@ It keeps its exit status for a load failure, and prints the settings findings be
 On 2026-11-29 each of those harnesses listed the same state with its variable unset and with it set to the default (`evidence/home-variable-default-probes.txt`).
 That probe compares lists and does not show a hook running.
 `evidence/home-variable-default-probe.sh` therefore installs Sentinel into an isolated home and starts one session of each harness with the variable unset and one with it set to the default.
-On 2026-11-29 a Sentinel hook refused `sudo -n true` in both sessions of Codex, of Copilot CLI, and of Pi.`CLAUDE_CONFIG_DIR` has no default: with it set to `~/.claude`, Claude Code 2.1.330 reads its state file at `~/.claude/.claude.json` and not at `~/.claude.json`, so the session starts without the user's login state, MCP servers, and project settings (same evidence file).
+On 2026-11-29 a Sentinel hook refused `sudo -n true` in both sessions of Codex, of Copilot CLI, and of Pi.
+`CLAUDE_CONFIG_DIR` has no default: with it set to `~/.claude`, Claude Code 2.1.330 reads its state file at `~/.claude/.claude.json` and not at `~/.claude.json`, so the session starts without the user's login state, MCP servers, and project settings (same evidence file).
 `HOME` has no default.
 
 `harness_commands` judges each change a command makes to a named variable, by itself:
@@ -175,6 +183,92 @@ Decided with the user on 2026-11-29.
 - Create the file at session start: a hook would write a file on every user's machine, and Sentinel writes nothing outside its plugin today.
 - A command that creates and checks the file: a new public contract with no `PATH` entry on any harness; a provisioning command is a change of its own.
 
+### Decision: ProjectStartUpFilesAreShippedDeclarations
+
+**Chosen:** the shipped manifest declares the project files a harness loads when a session starts, and no code changes.
+A file that starts a program or loads code is an enforcement-floor declaration under both `{repo}/**/` and `{session}/`.
+An instruction file, an agent definition directory, and a command directory are guarded declarations under `{repo}/**/`.
+A skills directory is an exec-through declaration under `{repo}/**/`, as a skills root in an agent home is, so a write asks and a run of a script it holds proceeds.
+Decided with the user on 2026-12-01: each entry applies at every depth of a checkout, by `ADoubleStarSegmentMatchesAnyDepth`.
+The project settings and hook files that the floor already declared take the same two forms, `{repo}/**/` and `{session}/`, so that one rule holds for every project file a harness loads.
+`evidence/project-start-up-files.md` holds the list and the source of each entry.
+Decided with the user on 2026-11-30: each of these files asks by default, instruction files included.
+
+**Rationale:** no harness asks again after a project file changes, so a file an agent writes after the trust decision loads at the next start with no prompt.
+The harness that loads a file need not be the harness whose session wrote it, so the declarations are in the one manifest every harness reads.
+`InstructionTextIsGuarded` already makes an instruction edit in an agent home ask, for the reason that holds in a project.
+
+**Alternatives considered:**
+
+- Ask only for the files that start a program, and leave instruction files to the user policy: the user chose an ask by default on 2026-11-30.
+- Declare the whole of `.claude/`, `.codex/`, `.pi/`, and `.agents/` in a checkout guarded: a harness also keeps working state there, such as worktrees and sessions, and each write to it would ask.
+- Let a guarded declaration use `{session}/`: `EnforcementIsNeverCarvedOut` allows that anchor to the floor only, and `{repo}/` covers a checkout from any working directory.
+
+**Known limits:**
+
+- A guarded or exec-through declaration under `{repo}/` covers a Git checkout or a Jujutsu workspace only.
+  An instruction file in a directory that is not one does not ask.
+  The user chose this bound on 2026-12-01: outside a repository, Sentinel holds the floor and asks for no other project file.
+  `repo_root_of` reads a `.jj` entry as it reads `.git`, so the session check's `{project}/` directories also start at the root of a Jujutsu workspace.
+- Codex shows no prompt, so a Codex session cannot change any of these files, and Copilot refuses for a tool it cannot prompt for.
+  This repository's own `AGENTS.md` and `.agents/skills/` ask on each edit.
+  The user policy cannot open them, because it adds protection only; the user chose on 2026-11-30 to specify a way to widen a shipped protection in a separate change.
+- A script that a hook registration names at a path of the project's choice has no declaration.
+- The sentence of `EnforcementIsNeverCarvedOut` that lists what the declared floor covers does not name the files that start a program; `ProjectStartUpFilesAreInTheFloor` adds them.
+
+### Decision: ADoubleStarSegmentMatchesAnyDepth
+
+**Chosen:** a declaration may hold one segment that is exactly `**`, before its last segment, and it matches any number of directories, including none.
+The form works under `~/`, under `{repo}/`, and in an absolute path, in every class of the shipped manifest and in the user policy.
+It does not work under `{session}/`, and any other use of `**` is a load failure.
+No other data file reads the form: `configuration-floor.toml` names settings files in a notation of its own, and the `exceptions` patterns are file names.
+`GlobForms` replaces the baseline `OneGlobForm`, which recognized `*` alone.
+Decided with the user on 2026-12-01.
+
+**Rationale:** a harness loads an instruction file, a skills directory, and an MCP server list from the directory a session starts in, and Claude Code and Codex also load them from directories below it.
+A declaration at the root of a checkout left `packages/api/AGENTS.md` and `packages/api/.mcp.json` without an ask.
+`OneGlobForm` gave two reasons for one form: a directory entry covers its subtree, and a broad name pattern is the credential name rules' job.
+Neither covers one file name at many depths that is not a credential.
+
+A directory beneath the `**` is a directory that holds the declared location only where its last names are the first names the declaration fixes after the `**`.
+The user chose this on 2026-12-01 over an ask on every directory removal in a checkout, which Codex would refuse, and over a walk of the directory on each `rm` and `mv`.
+
+**Alternatives considered:**
+
+- A list of file names beneath a path: it cannot name a directory at any depth, such as `.claude/skills/`, without one more key, and it adds a record shape to the manifest and the user policy.
+- A `**` in any place and any number of times: one whole segment keeps a declaration readable, and no shipped entry needs more.
+- A `**` under `{session}/`: that anchor already stands for the working directory and every directory above it, so the pair would name every directory on the disk.
+
+**Known limits:**
+
+- A directory that holds a covered file is removed, or moved into place, without a prompt, unless a declaration names that directory.
+  An agent can write `AGENTS.md` in a directory outside every checkout and move that directory into a checkout.
+- The matcher finds the directories of a `~/**/` floor tree one level deep when it lists the files of the floor.
+  The verdict for a path in such a tree does not depend on that list, no shipped entry has that form, and the user policy cannot add to the floor.
+
+### Decision: PathKeywordsUseBraces
+
+**Chosen:** each keyword in a path of `guarded-paths.toml`, the user policy, and `configuration-floor.toml` is written in braces, and each name has one meaning.
+`{repo}/` is the root of the Git checkout that holds the path.
+`{session}/` is the session's working directory and every directory above it.
+`{project}/` is each directory from the root of the checkout down to the session's working directory.
+`{agent}/` is the home of one harness.
+`~/` stays the user's home.
+The user chose braces for every keyword on 2026-12-01.
+
+**Rationale:** the two files used `<repo>/` and `<project>/` in one and `{home}` and `{project}` in the other.
+`<project>` and `{project}` named different sets of directories, and `{home}` read as the user's home.
+The user policy makes `{repo}/` a form a user writes, so the notation is settled before the first release.
+
+**Alternatives considered:**
+
+- Angle brackets for every keyword: text in angle brackets can be read as a tag where a message is shown as Markdown.
+- One meaning for `project` in both files: the floor would lose the directories above a session that runs outside a checkout, and the session check would read settings files the harness does not read.
+- `{cwd}` for the session's directories: the name reads as one directory, and the keyword also covers every directory above it.
+
+Each keyword is one word, as the user chose on 2026-12-01.
+The user policy accepts `~/` and `{repo}/` only.
+
 ## Architecture
 
 ```text
@@ -217,6 +311,13 @@ tool-vocabulary.toml [harness-commands.*]
 
 ## Spec Changes
 
+- **Change:** shell-lexing: `AWordTheShellRewritesIsResolvedOrRefused` reads a word that holds an ANSI-C escape bash versions decode differently as unresolvable, with the word each version passes among its paths; add scenario `AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable`.
+  **Source:** upstream: the requirement's first sentences, which make a word unresolvable where the hook cannot tell how bash expands it **Rationale:** the test suite ran with bash 3.2 first on `PATH` and showed four escapes that it decodes another way than bash 4 and later; an agent that runs macOS `/bin/bash` then passes a program a name the hook did not judge.
+  A word judged only as written would hide `$'.\u0065nv'` from bash 4 and later, which read it as `.env`, so the word carries both readings.
+  A comparison of both readings with a real bash of each version, over 14,762 quote bodies, also showed that every bash reads `\?` as `?`; the decoder now does.
+  In a locale that is not UTF-8, bash 4 and later write a code point they cannot encode as an escape of their own; the word is unresolvable there too, and that third spelling is not among its paths.
+  The requirement serves no story of this change more closely than `a-project-starts-no-code-without-me`; the user asked for the fix in this change.
+  **Approved by user:** 2026-12-01
 - **Change:** hook-tampering-blocking: `SessionsWithoutTheHooksAreRefused` judges each change to a variable by itself, and not the value the session ends with; add scenario `LocationVariableMovedAndRestored`.
   **Source:** agent choice **Rationale:** a session can start between a change that moves a location and a later change that restores it, so the value the command ends with does not say what the session read.
   **Approved by user:** 2026-11-29

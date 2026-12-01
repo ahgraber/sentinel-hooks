@@ -139,7 +139,7 @@ def _is_unset(value: dict, in_scope: Iterable[_SettingsFile], every_file: Iterab
 def _unset_report(harness: dict, value: dict, harness_home: Path) -> str:
     """Name an unset setting, the harness's user settings file, the value the default can take, and a safe value."""
     name = harness["name"]
-    path = harness_home / _user_file(harness).removeprefix("{home}/")
+    path = harness_home / _user_file(harness).removeprefix("{agent}/")
     # `is` lists the values with the effect; only a single one is known to be the default.
     default = f"it set to {json.dumps(value['is'][0])}" if len(value["is"]) == 1 else "a value"
     return (
@@ -289,7 +289,7 @@ def check_floor(floor: dict) -> None:
             _check_value(where, value)
             if value.get("unset") and not _has_home_user_file(harness):
                 raise FloorError(
-                    f"{where} value `{value['key']}` has `unset` and no `user` settings file under `{{home}}`"
+                    f"{where} value `{value['key']}` has `unset` and no `user` settings file under `{{agent}}`"
                 )
 
 
@@ -300,7 +300,7 @@ def _user_file(harness: dict) -> str:
 
 def _has_home_user_file(harness: dict) -> bool:
     """Whether the harness's first user settings file is under its home."""
-    return _user_file(harness).startswith("{home}/")
+    return _user_file(harness).startswith("{agent}/")
 
 
 def _check_value(where: str, value: object) -> None:
@@ -355,8 +355,8 @@ def _harness_home(harness: dict, home: Path, environment: Mapping[str, str]) -> 
 
 def _paths(template: str, harness_home: Path, project: Path, root: Path) -> list[Path]:
     """Return the files a `files` path names, in the order the harness reads them."""
-    if template.startswith("{home}/"):
-        bases = [harness_home / template.removeprefix("{home}/")]
+    if template.startswith("{agent}/"):
+        bases = [harness_home / template.removeprefix("{agent}/")]
     elif template.startswith("{project}/"):
         bases = [directory / template.removeprefix("{project}/") for directory in _project_directories(project)]
     else:

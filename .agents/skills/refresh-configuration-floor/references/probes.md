@@ -16,11 +16,11 @@ The probe's `PreToolUse` hook answers `ask`, in the output shape Sentinel's hook
 The user answers No to any prompt.
 A file that exists afterward was approved by something other than the user.
 
-| Script                 | Run                                                                                                              | Last result                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `claude-ask-probe.sh`  | `sh claude-ask-probe.sh manual\|auto\|bypassPermissions\|dontAsk`                                                | Claude Code 2.1.318: the prompt reached the user in manual, auto, and bypassPermissions. dontAsk was not run.                                              |
-| `copilot-ask-probe.sh` | `sh copilot-ask-probe.sh manual\|assisted\|assisted-prompt\|autopilot\|allow-all\|allow-all-interactive <model>` | Copilot CLI 1.0.108: assisted approved the call in both forms. Manual and interactive allow-all prompted. Autopilot and non-interactive allow-all refused. |
-| `vscode-ask-probe.sh`  | `sh vscode-ask-probe.sh`, follow the printed steps, then `sh vscode-ask-probe.sh <dir>`                          | VS Code 1.145.2: the confirmation reached the user under default approvals, allow all, and autopilot. Assisted was not offered.                            |
+| Script                 | Run                                                                                                              | Last result                                                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-ask-probe.sh`  | `sh claude-ask-probe.sh manual\|auto\|bypassPermissions\|dontAsk`                                                | Claude Code 2.1.318: the prompt reached the user in manual, auto, and bypassPermissions. dontAsk was not run. Claude Code 2.1.330: the prompt reached the user in manual. |
+| `copilot-ask-probe.sh` | `sh copilot-ask-probe.sh manual\|assisted\|assisted-prompt\|autopilot\|allow-all\|allow-all-interactive <model>` | Copilot CLI 1.0.108: assisted approved the call in both forms. Manual and interactive allow-all prompted. Autopilot and non-interactive allow-all refused.                |
+| `vscode-ask-probe.sh`  | `sh vscode-ask-probe.sh`, follow the printed steps, then `sh vscode-ask-probe.sh <dir>`                          | VS Code 1.145.2: the confirmation reached the user under default approvals, allow all, and autopilot. Assisted was not offered.                                           |
 
 Read the result this way:
 
@@ -34,15 +34,16 @@ Codex has no probe here: it does not honor a hook's `ask`, and Sentinel's hooks 
 
 ## Which session-start hook output does the harness show the user?
 
-Each probe runs session-start hooks that send one marked line a different way: standard error with exit 0 (`PROBE-A`), a `systemMessage` field (`PROBE-B`), and standard error with exit 1 (`PROBE-C`).
+Each probe runs session-start hooks that send one marked line a different way: standard error with exit 0 (`PROBE-A`), a `systemMessage` field (`PROBE-B`), standard error with exit 1 (`PROBE-C`), standard error with exit 2 (`PROBE-D`), and a `systemMessage` field with exit 2 (`PROBE-E`).
+The Claude Code probe has no `PROBE-C`.
 The user says which lines appear on screen, and where.
 
-| Script                   | Run                                                        | Last result                                                                                               |
-| ------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `claude-ask-probe.sh`    | any mode; the session-start lines are part of the same run | Claude Code 2.1.318: `PROBE-B` only.                                                                      |
-| `codex-start-probe.sh`   | `sh codex-start-probe.sh`, follow the printed steps        | Codex 0.167.1: `PROBE-B`, after the first prompt. Exit 1 shows "Hook failed" without the hook's text.     |
-| `copilot-start-probe.sh` | `sh copilot-start-probe.sh <model>`                        | Copilot CLI 1.0.109: none of the three.                                                                   |
-| `vscode-ask-probe.sh`    | the session-start lines are part of the same run           | VS Code 1.145.2: none in the chat. The "GitHub Copilot Chat Hooks" output channel logs the hook's output. |
+| Script                   | Run                                                        | Last result                                                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-ask-probe.sh`    | any mode; the session-start lines are part of the same run | Claude Code 2.1.330: `PROBE-B`, `PROBE-D`, and `PROBE-E`. Each exit 2 also shows "hook failed".                                                                |
+| `codex-start-probe.sh`   | `sh codex-start-probe.sh`, follow the printed steps        | Codex 0.171.0: `PROBE-B`, after the first prompt. Exit 1 and exit 2 each show "Hook failed" without the hook's text, so no `PROBE-C`, `PROBE-D`, or `PROBE-E`. |
+| `copilot-start-probe.sh` | `sh copilot-start-probe.sh <model>`                        | Copilot CLI 1.0.117: `PROBE-D` only, on screen and as a `session.warning` in the session log.                                                                  |
+| `vscode-ask-probe.sh`    | the session-start lines are part of the same run           | VS Code 1.145.2: none in the chat. The "GitHub Copilot Chat Hooks" output channel logs the hook's output.                                                      |
 
 Codex runs a project's hooks only after the user trusts them in `/hooks`, and runs session-start hooks when the first prompt is sent.
 Pi needs no probe: `extensions/pi/` runs its hooks and shows a reply's `systemMessage`.
