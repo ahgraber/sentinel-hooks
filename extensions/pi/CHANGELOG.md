@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
 ### Added
 
 - Run Sentinel's hooks, and the user's own Claude Code-format hooks, on Pi's tool, session, and turn events.
@@ -15,3 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show the user a hook's `systemMessage` on every event.
 - Report a hook file that cannot be read, naming the file, and keep running the hooks from the other files.
 - Read event names and handler types in a hook file in any case, so hooks under `pretooluse` run as `PreToolUse` hooks.
+
+[0.1.0]: https://github.com/ahgraber/sentinel-hooks/releases/tag/pi-v0.1.0
+[unreleased]: https://github.com/ahgraber/sentinel-hooks/compare/pi-v0.1.0...HEAD
