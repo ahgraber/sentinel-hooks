@@ -117,12 +117,15 @@ def test_a_payload_that_does_not_parse_gets_the_hooks_own_answer(hook: str, payl
 
     The adapter passes the payload on unchanged, so the hook answers as it does on a harness
     that sends payloads to the hooks directly.
+
+    The direct run starts the hook with `uv`, as the adapter does, so a warning `uv` prints
+    is in both answers.
     """
     through_adapter = subprocess.run(
         [sys.executable, str(ADAPTER_PATH), hook], input=payload, capture_output=True, check=False, timeout=60
     )
     direct = subprocess.run(
-        [sys.executable, str(HOOKS_DIR / hook)],
+        ["uv", "run", "--script", str(HOOKS_DIR / hook)],
         input=payload,
         capture_output=True,
         check=False,

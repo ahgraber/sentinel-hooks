@@ -431,7 +431,7 @@ Serves: a-wrapper-read-once-holds-everywhere, every-argument-has-a-stated-effect
 
 #### Scenario: AnAncestorOfTheFloorIsRemoved
 
-- **GIVEN** a directory that holds an enforcement-floor location, such as `<repo>/modules`
+- **GIVEN** a directory that holds an enforcement-floor location, such as `{repo}/modules`
 - **WHEN** a command removes, renames, or replaces it
 - **THEN** the hook refuses it on every agent, and the reason tells the user to run it in their own terminal
 

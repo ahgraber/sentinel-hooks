@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 
 import guarded_paths
 from hermetic import build_world, load_hook, policy
@@ -283,6 +284,85 @@ def test_a_glob_matches_any_run_of_characters_within_one_segment(policy_world, d
     assert (rules.verdict(candidate, "write") == "guarded") is covered
 
 
+@pytest.mark.parametrize(
+    ("declaration", "candidate", "covered"),
+    [
+        ("~/base/**/notes.md", "~/base/notes.md", True),
+        ("~/base/**/notes.md", "~/base/one/notes.md", True),
+        ("~/base/**/notes.md", "~/base/one/two/notes.md", True),
+        ("~/base/**/notes.md", "~/base/one/other.md", False),
+        ("~/base/**/notes.md", "~/base/one/notes.md/inner", False),
+        ("~/base/**/notes.md", "~/elsewhere/notes.md", False),
+        ("~/base/**/kept/", "~/base/kept/file", True),
+        ("~/base/**/kept/", "~/base/one/two/kept/deep/file", True),
+        ("~/base/**/kept/", "~/base/one/two/file", False),
+        ("~/base/**/*.cfg", "~/base/one/two/tool.cfg", True),
+        ("/**/notes.md", "/srv/one/notes.md", True),
+    ],
+)
+def test_a_double_star_segment_matches_any_number_of_directories(policy_world, declaration, candidate, covered):
+    rules = policy(policy_world, guarded=[declaration], floor=[])
+    assert (rules.verdict(candidate, "write") == "guarded") is covered
+
+
+def test_a_double_star_declaration_is_measured_from_the_closest_directory_it_names(policy_world):
+    rules = policy(policy_world, guarded=["~/base/**/kept/"], write=["~/base/one/", "~/base/one/kept/open/"], floor=[])
+    assert rules.verdict("~/base/one/kept/file", "write") == "guarded"
+    assert rules.verdict("~/base/one/kept/open/file", "write") == "write-through"
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    ["~/base**/file", "~/**/one/**/file", "~/base/**", "~/base/**/", "~/base/***/file"],
+)
+def test_a_double_star_in_any_other_place_fails_to_load(policy_world, declaration):
+    with pytest.raises(guarded_paths.ManifestError, match=re.escape(declaration)):
+        policy(policy_world, guarded=[declaration], floor=[])
+
+
+def test_a_double_star_under_the_working_directory_anchor_fails_to_load(policy_world):
+    with pytest.raises(guarded_paths.ManifestError, match=re.escape("{session}/**/file")):
+        policy(policy_world, floor=["{session}/**/file"])
+
+
+@pytest.mark.parametrize(
+    ("directory", "holds"),
+    [
+        ("~", True),
+        ("~/base", True),
+        ("~/base/one", False),
+        ("~/base/one/.tool", True),
+        ("~/base/one/.tool/kept", False),
+        ("~/elsewhere/.tool", False),
+    ],
+)
+def test_a_directory_holds_a_double_star_location_only_by_the_names_the_declaration_fixes(
+    policy_world, directory, holds
+):
+    """The directories above `**` and a directory named as the fixed part begins hold one; no other directory does."""
+    rules = policy(policy_world, guarded=["~/base/**/.tool/kept/"], floor=[])
+    assert rules.classes["guarded"].encloses(directory) is holds
+
+
+def test_no_directory_beneath_a_double_star_holds_a_location_named_by_one_segment(policy_world):
+    rules = policy(policy_world, guarded=["~/base/**/notes.md"], floor=[])
+    assert not rules.classes["guarded"].encloses("~/base/one")
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("open('base/notes.md')", True),
+        ("open('base/one/two/notes.md')", True),
+        ("open('other/notes.md')", False),
+        ("open('base/one/other.md')", False),
+    ],
+)
+def test_text_names_a_double_star_location_at_any_depth(policy_world, text, named):
+    rules = policy(policy_world, guarded=["~/base/**/notes.md"], floor=[])
+    assert rules.classes["guarded"].mentioned_in(text) is named
+
+
 def test_exec_through_beneath_guarded(policy_world):
     rules = policy(policy_world, guarded=["~/base/"], run=["~/base/skills/"])
     assert rules.verdict("~/base/skills/script", "run") == "exec-through"
@@ -294,7 +374,6 @@ def test_exec_through_beneath_guarded(policy_world):
     [
         ("~/base/?.md", "~/base/a.md"),
         ("~/base/[ab].md", "~/base/a.md"),
-        ("~/base/**/file", "~/base/a/b/file"),
     ],
 )
 def test_other_glob_forms_do_not_expand(policy_world, declaration, candidate):

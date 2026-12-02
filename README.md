@@ -77,9 +77,20 @@ Sentinel reports what it finds and never changes a setting.
 
 [Read the session-start report](https://ahgraber.github.io/sentinel-hooks/user-guide/session-start-report.html) says where the report appears in each agent and how to clear each finding.
 
+## Protect your own locations
+
+Sentinel protects your agents' configuration and your credential files.
+To protect other locations on your computer, declare them in `~/.config/sentinel/guarded-paths.toml`.
+A `[guarded]` location can be read, and Sentinel asks you before an agent changes it.
+A `[block]` location cannot be read or changed.
+The file adds protection and cannot remove any that Sentinel ships with.
+
+[Protect your own locations](https://ahgraber.github.io/sentinel-hooks/user-guide/user-policy.html) has a template for the file and says what Sentinel does when the file has a mistake.
+
 ## More
 
 - [Install, update, and remove Sentinel](https://ahgraber.github.io/sentinel-hooks/user-guide/install.html)
 - [Answer a question or a refusal](https://ahgraber.github.io/sentinel-hooks/user-guide/asks-and-refusals.html)
+- [Protect your own locations](https://ahgraber.github.io/sentinel-hooks/user-guide/user-policy.html)
 - [Read the session-start report](https://ahgraber.github.io/sentinel-hooks/user-guide/session-start-report.html)
 - [Limits](https://ahgraber.github.io/sentinel-hooks/user-guide/limits.html)

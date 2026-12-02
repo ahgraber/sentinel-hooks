@@ -26,6 +26,21 @@ The [session-start report](session-start-report.qmd) warns when your settings ca
 
 If a prompt is declined, the action does not run, and the agent is told that you declined.
 
+### Project files that an agent loads when it starts
+
+Sentinel asks before an agent changes a project file that an agent loads at its next start.
+Your agent asks you to trust a project once and then loads these files each time with no further question, so the prompt is your review of what the agent wrote.
+
+| What the file does                         | Files                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starts a program or loads code             | `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json`, `.pi/mcp.json`, `.pi/extensions/`, `.github/extensions/`, `.github/lsp.json`, `.vscode/tasks.json`                                                                                                                                                                         |
+| Instructs the agent                        | `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, `.claude/rules/`, `.claude/output-styles/`, `.github/instructions/`, `.github/prompts/`, `.pi/prompts/`                                         |
+| Defines an agent, a command, or a skill    | `.claude/agents/`, `.claude/commands/`, `.codex/agents/`, `.github/agents/`, `.claude/skills/`, `.agents/skills/`, `.github/skills/`, `.pi/skills/`                                                                                                                                                                             |
+
+In a Git or Jujutsu checkout, Sentinel asks at any depth, so `packages/api/AGENTS.md` asks as `AGENTS.md` does.
+An agent can read these files and can run a script that a skill already holds.
+In Codex, which cannot show a prompt, the change is refused, and you make it yourself.
+
 ## When Sentinel refuses
 
 The action does not run.

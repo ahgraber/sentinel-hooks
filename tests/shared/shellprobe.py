@@ -15,11 +15,21 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass
+import fcntl
+import functools
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess
+import time
+
+# The lexer reads command text as bash 4 and later read it. Bash 3.2, which macOS
+# ships as `/bin/bash`, reads `$'\cA'` and a comment inside `$( )` another way.
+OLDEST_BASH = 4
+# Above every descriptor a command under test names in a redirection.
+_LOWEST_LIVENESS_DESCRIPTOR = 200
 
 # The shim writes its own argv, the standard input it received, and whether its
 # output and input are pipes, then exits. `$RANDOM` and `$$` together keep
@@ -46,7 +56,41 @@ MISSING_HANDLER = """command_not_found_handle() {
 
 
 class ProbeTimeoutError(Exception):
-    """Bash was still running a command when the probe's time limit ended."""
+    """Bash, or a process the command started, was still running when the probe's time limit ended."""
+
+
+@functools.cache
+def installed_bashes() -> tuple[tuple[str, int], ...]:
+    """Each `bash` on `PATH`, and then `/bin/bash`, with its major version, in that order."""
+    found = {}
+    for directory in (*os.get_exec_path(), "/bin"):
+        candidate = os.path.join(directory, "bash")
+        if candidate in found or not os.access(candidate, os.X_OK):
+            continue
+        version = subprocess.run(
+            [candidate, "-c", 'printf %s "${BASH_VERSINFO[0]}"'],
+            env={},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        ).stdout
+        if version.isdigit():
+            found[candidate] = int(version)
+    return tuple(found.items())
+
+
+def find_bash() -> str:
+    """The first `bash` on `PATH` of version `OLDEST_BASH` or later.
+
+    The first `bash` of any version would make the results depend on the order of `PATH`.
+    """
+    for candidate, version in installed_bashes():
+        if version >= OLDEST_BASH:
+            return candidate
+    seen = ", ".join(f"{candidate} (version {version})" for candidate, version in installed_bashes())
+    raise RuntimeError(f"The shell tests need bash {OLDEST_BASH} or later on PATH. Found: {seen or 'no bash'}.")
 
 
 @dataclass(frozen=True)
@@ -72,9 +116,7 @@ class ShellProbe:
     """A restricted world in which a command's real argument vectors are observable."""
 
     def __init__(self, root: Path, programs: set[str], *, record_missing: bool = False) -> None:
-        bash = shutil.which("bash")
-        if bash is None:  # pragma: no cover - bash is a test dependency
-            raise RuntimeError("bash is required to observe shell word expansion")
+        bash = find_bash()
 
         # Kept as an absolute path: `bash` is itself a recorded program, so
         # invoking the shell through `PATH` would reach the shim instead.
@@ -106,6 +148,7 @@ class ShellProbe:
                 check=True,
             )
         self.clear()
+        self.runs = 0
         self.bash_env: Path | None = None
         if record_missing:
             self.bash_env = root / "bash_env"
@@ -130,12 +173,29 @@ class ShellProbe:
 
         A program with no shim starts nothing and is left out, unless the probe
         records missing programs, in which case it appears with the words bash
-        passed it. Raises `ProbeTimeoutError` when bash is still running at `timeout`.
+        passed it. Raises `ProbeTimeoutError` when bash, or a process the command
+        started, is still running at `timeout`.
+
+        The command starts in an empty working directory, so a file one command
+        writes is not there for the next.
         """
-        self.clear()
+        # Each run records into a directory of its own. A background job can outlive the
+        # kill below, and it then writes where no later run reads.
+        self.runs += 1
+        records = self.records / str(self.runs)
+        records.mkdir()
+        shutil.rmtree(self.work)
+        self.work.mkdir()
+        # Bash does not wait for a background job or a process substitution. Every process
+        # the command starts inherits the write end of this pipe, so the read end reaches
+        # end of file when the last of them has ended and has written its record.
+        reader, low = os.pipe()
+        alive = fcntl.fcntl(low, fcntl.F_DUPFD, _LOWEST_LIVENESS_DESCRIPTOR)
+        os.close(low)
+        deadline = time.monotonic() + timeout
         env = {
             "PATH": str(self.bin),
-            "REC_DIR": str(self.records),
+            "REC_DIR": str(records),
             "HOME": str(self.home),
             "SHELL": "/bin/bash",
         }
@@ -143,7 +203,7 @@ class ShellProbe:
             env["BASH_ENV"] = str(self.bash_env)
         # Standard input is empty, so a program given no other input reads none.
         # A session of its own keeps a `kill 0` in the command away from the caller,
-        # and killing its process group stops a background job from recording into the next run.
+        # and killing its process group ends the background jobs the command left.
         process = subprocess.Popen(
             [self.bash, "-c", command],
             cwd=self.work,
@@ -152,18 +212,24 @@ class ShellProbe:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            pass_fds=(alive,),
         )
+        os.close(alive)
         try:
-            process.wait(timeout=timeout)
+            ended, _, _ = select.select([reader], [], [], timeout)
+            if not ended:
+                raise ProbeTimeoutError(f"{command!r} was still running after {timeout} s")
+            process.wait(timeout=max(deadline - time.monotonic(), 1.0))
         except subprocess.TimeoutExpired:
             raise ProbeTimeoutError(f"bash did not finish {command!r} within {timeout} s") from None
         finally:
+            os.close(reader)
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()
 
         invocations = []
-        for record in sorted(self.records.glob("rec.*")):
+        for record in sorted(records.glob("rec.*")):
             words = record.read_bytes().split(b"\0")
             if words and words[-1] == b"":
                 words.pop()

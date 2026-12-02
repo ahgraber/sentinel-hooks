@@ -357,7 +357,16 @@ def _reading_class(reading: bash_commands.Reading, cwd: str | None) -> str | Non
     return _most_restrictive(*classes)
 
 
+def _user_policy_notice() -> str:
+    return (
+        f"Sentinel could not load the {POLICY.user_policy_error}. "
+        "The declarations in that file are not in force. Repair the file outside the agent."
+    )
+
+
 def _with_policy_findings(message: str) -> str:
+    if POLICY and POLICY.user_policy_error is not None:
+        message = f"{message}\n{_user_policy_notice()}"
     if POLICY and POLICY.findings:
         return message + "\n" + "\n".join(POLICY.findings)
     return message
@@ -424,6 +433,31 @@ def _gate_plugin_maintenance(found: bash_commands.Nesting, tool_name: str, agent
             prompt=_maintenance_reason(maintenance),
             refusal=_maintenance_refusal(maintenance),
         )
+
+
+def _gate_a_call_the_user_policy_did_not_judge(tool_name: str, agent: str) -> NoReturn:
+    """Ask before a mutating call that no shipped declaration gates, while the user policy is not in force.
+
+    The shipped declarations judged the call first, so a refusal or an ask they
+    reach is answered before this. A call that does not mutate proceeds, with
+    the failure reported.
+    """
+    if tool_name not in MUTATING_TOOLS:
+        respond(
+            Decision.WARN, _with_policy_findings("This call was not checked against the user policy."), agent=agent
+        )
+    if supports_ask(agent, tool_name):
+        _ask(
+            "This tool call was not checked against the user policy. Approve only after "
+            "verifying that it does not reach a location that file protects.",
+            agent,
+            tool_name,
+        )
+    _block(
+        "Blocked: this tool call was not checked against the user policy, and this agent "
+        "cannot ask for the required approval.",
+        agent,
+    )
 
 
 def _written_paths(tool_input: dict) -> list[str]:
@@ -567,6 +601,8 @@ def main() -> None:
 
             _gate_plugin_maintenance(found, tool_name, agent)
 
+    if POLICY.user_policy_error is not None:
+        _gate_a_call_the_user_policy_did_not_judge(tool_name, agent)
     if POLICY and POLICY.findings:
         respond(Decision.WARN, "\n".join(POLICY.findings), agent=agent)
     sys.exit(0)

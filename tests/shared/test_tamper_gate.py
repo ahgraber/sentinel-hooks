@@ -848,7 +848,10 @@ def _session_switch_commands() -> list[str]:
     commands = []
     for harness, table in HARNESS_COMMANDS.items():
         commands.extend(f"{table.program} {switch} value" for switch in sorted(table.switches))
-        commands.extend(f"{name}=1 {table.program}" for name in sorted(table.environment))
+        # No session has one of these variables set to `1`, so each assignment changes it.
+        commands.extend(
+            f"{name}=1 {table.program}" for name in sorted({*table.switch_variables, *table.location_variables})
+        )
         commands.extend(
             f"{table.program} {switch} {VALUE_SWITCH_EXAMPLES[harness, switch]}" for switch in table.value_switches
         )
@@ -1064,6 +1067,22 @@ class TestSessionsWithoutTheHooksAreRefused:
                 id="harness-named-path-before-an-assignment-in-unread-text",
             ),
             pytest.param("pi -e./runner.ts", id="value-attached-to-a-short-switch"),
+            pytest.param('FOO="$BAR" claude --bare -p "fix the tests"', id="NestedSessionBehindAnAssignment"),
+            pytest.param('FOO="$BAR" env claude --bare -p x', id="launcher-behind-an-assignment"),
+            pytest.param('FOO="$BAR" timeout 5 claude --bare -p x', id="wrapper-behind-an-assignment"),
+            pytest.param(
+                'FOO="$BAR" env CLAUDE_CODE_SIMPLE=1 claude -p x', id="variable-through-env-behind-an-assignment"
+            ),
+            pytest.param(
+                'XDG_CONFIG_HOME=/tmp/empty claude -p "fix the tests"; XDG_CONFIG_HOME="$HOME/.config"',
+                id="LocationVariableMovedAndRestored",
+            ),
+            pytest.param('XDG_CONFIG_HOME=/tmp/empty codex exec "fix the tests"', id="LocationVariableMoved"),
+            pytest.param("CLAUDE_CONFIG_DIR=~/.claude claude -p x", id="LocationVariableWithNoRecordedDefault"),
+            pytest.param('env -i claude -p "fix the tests"', id="EnvironmentCleared"),
+            pytest.param(
+                'XDG_CONFIG_HOME="$(mktemp -d)" codex exec "fix the tests"', id="ValueTheCommandDoesNotSettle"
+            ),
             pytest.param(
                 'claude --settings \'{"enabledPlugins": {"sentinel@sentinel-hooks": false}}\' -p x',
                 id="settings-that-switch-the-plugin-off",
@@ -1092,10 +1111,15 @@ class TestSessionsWithoutTheHooksAreRefused:
             "bash -c 'claude -p x'",
             "echo x | xargs claude -p",
             "sudo -iu deploy claude -p x",
+            pytest.param('HOME="$HOME" claude -p "fix the tests"', id="LocationVariableKeepsItsValue"),
+            pytest.param(
+                'XDG_CONFIG_HOME="$HOME/.config" codex exec "fix the tests"', id="LocationVariableSetToItsDefault"
+            ),
+            pytest.param('env -u CLAUDE_CONFIG_DIR claude -p "fix the tests"', id="RemovalOfAnUnsetVariable"),
         ],
     )
     def test_a_session_with_the_hooks_proceeds(self, command: str) -> None:
-        """Validates: NestedSessionWithHooksOn."""
+        """Validates: NestedSessionWithHooksOn, LocationVariableKeepsItsValue, LocationVariableSetToItsDefault, RemovalOfAnUnsetVariable."""
         assert_allowed(bash(command, CLAUDE))
 
     def test_a_settings_file_that_turns_the_hooks_off_is_refused(self, tmp_path: Path) -> None:

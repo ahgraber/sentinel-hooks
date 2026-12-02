@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 REPO_ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / ".specs").is_dir())
 HOOKS_DIR = REPO_ROOT / "plugins" / "sentinel" / "hooks"
 
@@ -13,6 +15,16 @@ sys.path.append(str(REPO_ROOT / "tests" / "shared"))
 from hermetic import isolate_test_environment  # noqa: E402
 
 isolate_test_environment()
+
+
+@pytest.fixture(autouse=True)
+def start_in_the_repository_root(monkeypatch) -> None:
+    """Start each test in the repository root, wherever pytest was started.
+
+    A hook reads relative paths against its working directory. A test that needs
+    another directory changes to it.
+    """
+    monkeypatch.chdir(REPO_ROOT)
 
 
 @dataclass

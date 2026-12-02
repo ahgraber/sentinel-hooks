@@ -1,0 +1,112 @@
+---
+title: Protect your own locations
+---
+
+Sentinel ships with a policy that protects your agents' configuration and your credential files.
+You can add your own locations in one file on your computer, called your policy file.
+Your policy file can add protection.
+It cannot remove any protection that Sentinel ships with.
+
+## Where the file is
+
+Your policy file is `~/.config/sentinel/guarded-paths.toml`.
+If you set the `XDG_CONFIG_HOME` environment variable to an absolute path, the file is `$XDG_CONFIG_HOME/sentinel/guarded-paths.toml` instead.
+
+Sentinel does not create the file.
+With no file, Sentinel applies its own policy and reports nothing.
+Sentinel reads the file on each action, in every agent, so a change applies to the next action.
+Sentinel does not read a policy file inside a project.
+
+## Create the file
+
+Create the directory:
+
+```sh
+mkdir -p ~/.config/sentinel
+```
+
+Then open `~/.config/sentinel/guarded-paths.toml` in your own editor, paste this template, and remove the `#` from the records you want:
+
+```toml
+# Your Sentinel policy: locations on this computer that Sentinel protects in
+# addition to the ones it ships with. It can add protection and cannot remove any.
+#
+# Save this file as ~/.config/sentinel/guarded-paths.toml, or as
+# $XDG_CONFIG_HOME/sentinel/guarded-paths.toml if you set XDG_CONFIG_HOME.
+# Sentinel reads it in every agent, on each action.
+#
+# How to write a path:
+#   ~/notes/            a directory beneath your home, and everything in it
+#   ~/notes/plan.md     one file
+#   ~/work/*/deploy/    * matches any one name
+#   {repo}/deploy/      that directory at the top of every Git or Jujutsu checkout
+#   {repo}/**/deploy/   ** matches any number of directories, so that directory at any depth
+# Write a location beneath your home with ~/ and not as /Users/you/... or /home/you/...
+#
+# This file may hold the [guarded] and [block] tables only, and each record
+# holds `path` and `reason` only. Sentinel reports any other table or key when
+# a session starts, and then asks before each action that changes a file until
+# you correct this file.
+
+[guarded]
+# An agent can read a guarded location. Sentinel asks you before the agent
+# changes it or runs a program from it.
+#
+# [[guarded.paths]]
+# path = "~/notes/"
+# reason = "my notes"
+
+[block]
+# An agent cannot read, change, or run a blocked location, and Sentinel does not ask.
+#
+# [[block.paths]]
+# path = "~/vault/"
+# reason = "exported account records"
+```
+
+The same template is in the Sentinel install, as `guarded-paths.template.toml`.
+
+Edit the file yourself.
+Sentinel protects the file and its directory, so an agent that tries to change either one is stopped and you are asked first.
+
+## What each table does
+
+| Table       | An agent reads the location | An agent changes it, or runs a program from it |
+| ----------- | --------------------------- | ---------------------------------------------- |
+| `[guarded]` | proceeds                    | Sentinel asks you                              |
+| `[block]`   | refused                     | refused                                        |
+
+Codex cannot show a question, so in Codex Sentinel refuses each action it would ask you about.
+
+A record in your file never makes Sentinel less strict.
+For example, a `[guarded]` record for `~/.ssh/` does not make your SSH keys readable: Sentinel still refuses to read them.
+
+## Write a location beneath your home with `~/`
+
+Write `~/work/vault/`, not `/Users/you/work/vault/`.
+Both forms protect the files in the directory.
+Only the `~/` form also makes Sentinel ask before a command that moves a directory above it or changes that directory's permissions, such as `mv ~/work ~/elsewhere`.
+
+## When the file has a mistake
+
+Sentinel does not ignore a mistake in the file, because a record it skipped would leave a location unprotected without telling you.
+A mistake is text that is not valid TOML, a table other than `[guarded]` and `[block]`, a key other than `path` and `reason`, or a path that starts with `{session}/`.
+
+Until you correct the file:
+
+- the locations in the file are not protected, except those in a `[block]` table that is valid by itself
+- Sentinel asks you before each action that changes a file, in every agent, and refuses the action where the agent cannot ask
+- the [session-start report](session-start-report.qmd#your-policy-file-does-not-load) names the file and the mistake
+
+Correct the file in your own editor.
+The next action uses the corrected file.
+
+## If you set `XDG_CONFIG_HOME`
+
+Set it for every agent, or leave it unset.
+An agent that you start from the Dock or from a launcher does not read your shell profile.
+If only your shell profile sets `XDG_CONFIG_HOME`, that agent looks for your policy file in `~/.config`, and an agent you start from a terminal looks in the other directory.
+The two agents then apply different policies.
+
+Sentinel refuses a command that starts another agent session with `XDG_CONFIG_HOME` changed, because that session would not read your policy file.
+A command that sets the variable to the value it already has is not refused.

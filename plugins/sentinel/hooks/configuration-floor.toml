@@ -15,7 +15,7 @@
 #   home-variable  the environment variable that moves the home
 #   format         "json", "jsonc" (comments and trailing commas), or "toml"
 #   files          settings files, lowest precedence first. Each has a `scope` and a `path`.
-#                  `{home}` is the home above. `{project}` is each directory from the repository root
+#                  `{agent}` is the home above. `{project}` is each directory from the repository root
 #                  down to the session's working directory. A `*` matches part of a file name.
 #                  Any other path is absolute.
 #                  `root` names the key that holds the settings inside the file.
@@ -48,7 +48,7 @@ home = "~/.claude"
 home-variable = "CLAUDE_CONFIG_DIR"
 format = "json"
 files = [
-  { scope = "user", path = "{home}/settings.json" },
+  { scope = "user", path = "{agent}/settings.json" },
   { scope = "project", path = "{project}/.claude/settings.json" },
   { scope = "project", path = "{project}/.claude/settings.local.json" },
   { scope = "managed", path = "/Library/Application Support/ClaudeCode/managed-settings.json" },
@@ -90,8 +90,8 @@ home-variable = "CODEX_HOME"
 format = "toml"
 files = [
   { scope = "managed", path = "/etc/codex/config.toml" },
-  { scope = "user", path = "{home}/config.toml" },
-  { scope = "profile", path = "{home}/*.config.toml" },
+  { scope = "user", path = "{agent}/config.toml" },
+  { scope = "profile", path = "{agent}/*.config.toml" },
   { scope = "project", path = "{project}/.codex/config.toml" },
   { scope = "managed", path = "/etc/codex/managed_config.toml" },
 ]
@@ -140,7 +140,7 @@ format = "jsonc"
 files = [
   { scope = "managed", path = "/Library/Application Support/GitHubCopilot/managed-settings.json" },
   { scope = "managed", path = "/etc/github-copilot/managed-settings.json" },
-  { scope = "user", path = "{home}/settings.json" },
+  { scope = "user", path = "{agent}/settings.json" },
   { scope = "shared", path = "{project}/.claude/settings.json" },
   { scope = "shared", path = "{project}/.claude/settings.local.json" },
   { scope = "project", path = "{project}/.github/copilot/settings.json" },
@@ -192,8 +192,8 @@ home = "~"
 format = "jsonc"
 # VS Code reads policy keys such as `allowManagedHooksOnly` from Copilot's managed settings files.
 files = [
-  { scope = "user", path = "{home}/Library/Application Support/Code/User/settings.json" },
-  { scope = "user", path = "{home}/.config/Code/User/settings.json" },
+  { scope = "user", path = "{agent}/Library/Application Support/Code/User/settings.json" },
+  { scope = "user", path = "{agent}/.config/Code/User/settings.json" },
   { scope = "project", path = "{project}/*.code-workspace", root = "settings" },
   { scope = "project", path = "{project}/.vscode/settings.json" },
   { scope = "managed", path = "/Library/Application Support/GitHubCopilot/managed-settings.json" },
@@ -243,7 +243,7 @@ home = "~/.pi/agent"
 home-variable = "PI_CODING_AGENT_DIR"
 format = "json"
 files = [
-  { scope = "user", path = "{home}/settings.json" },
+  { scope = "user", path = "{agent}/settings.json" },
   { scope = "project", path = "{project}/.pi/settings.json" },
 ]
 

@@ -188,6 +188,7 @@ class TestUserOnlyCredentialStores:
             "kubectl get secret my-secret -o yaml",
             "kubectl get secret/my-secret",
             "ls && op read 'op://vault/item/field'",
+            'FOO="$BAR" op read op://vault/item/field',
             "bash -c 'op read op://vault/item/field'",
             'echo "$(op read op://vault/item/field)"',
             "token=`op read op://vault/item/field`",

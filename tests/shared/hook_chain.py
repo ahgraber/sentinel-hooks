@@ -31,6 +31,8 @@ def verdicts(payload: dict, agents: list[str], home: Path, cwd: Path) -> dict[st
     """Return the most restrictive verdict the hooks reach for each agent."""
     env = {**os.environ, "HOME": str(home)}
     env.pop("AI_HOOK_AGENT", None)
+    # The user policy is the one in the home the caller built, not the one the caller's own environment names.
+    env.pop("XDG_CONFIG_HOME", None)
     result = subprocess.run(
         [sys.executable, __file__],
         input=json.dumps({"payload": {**payload, "cwd": str(cwd)}, "agents": agents}),
@@ -42,6 +44,35 @@ def verdicts(payload: dict, agents: list[str], home: Path, cwd: Path) -> dict[st
         check=True,
     )
     return json.loads(result.stdout)
+
+
+def run_alone(
+    name: str, payload: dict, agent: str, home: Path, cwd: Path, config_home: Path | None = None
+) -> subprocess.CompletedProcess:
+    """Run one hook file as `agent` runs it, so no other hook's answer stands in for its own.
+
+    `config_home` is the value of `XDG_CONFIG_HOME`; the variable is unset without it.
+    """
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("AI_HOOK_AGENT", None)
+    env.pop("XDG_CONFIG_HOME", None)
+    payload = {**payload, "cwd": str(cwd)}
+    if agent == "claude":
+        payload["transcript_path"] = "/dev/null"
+    else:
+        env["AI_HOOK_AGENT"] = agent
+    if config_home is not None:
+        env["XDG_CONFIG_HOME"] = str(config_home)
+    return subprocess.run(
+        [sys.executable, str(HOOKS_DIR / name)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=env,
+        timeout=60,
+        check=False,
+    )
 
 
 def _decide(name: str, payload: str) -> str:

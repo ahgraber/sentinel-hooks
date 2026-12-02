@@ -23,6 +23,18 @@ const REPO_ROOT = repositoryRoot(import.meta.dirname)
 const PLUGIN_DIR = join(REPO_ROOT, "plugins", "sentinel")
 const SHARED_HOOKS = join(PLUGIN_DIR, "hooks")
 
+// `hermetic.py` names the variables that point a hook at the developer's own harness setup
+// or user policy, or `git` at the developer's repository. The cases run without them, as
+// the Python suites do.
+const INHERITED_VARIABLES = JSON.parse(
+  execFileSync(
+    "uv",
+    ["run", "--project", REPO_ROOT, "--locked", "python", join(REPO_ROOT, "tests", "shared", "hermetic.py")],
+    { encoding: "utf8" },
+  ),
+)
+for (const name of INHERITED_VARIABLES) delete process.env[name]
+
 // uv resolves its cache and interpreters from HOME, which each case replaces.
 process.env.UV_CACHE_DIR ??= join(homedir(), ".cache", "uv")
 process.env.UV_PYTHON_INSTALL_DIR ??= join(homedir(), ".local", "share", "uv", "python")
@@ -85,6 +97,15 @@ async function started({ answer = false, hooks = true } = {}) {
 }
 
 const bash = (command) => ({ toolName: "bash", toolCallId: "call-1", input: { command } })
+
+test("the cases run without the developer's harness, policy, and repository variables", () => {
+  assert.ok(INHERITED_VARIABLES.includes("XDG_CONFIG_HOME"))
+  assert.ok(INHERITED_VARIABLES.includes("GIT_DIR"))
+  assert.deepEqual(
+    INHERITED_VARIABLES.filter((name) => name in process.env),
+    [],
+  )
+})
 
 test("the registration loads without a problem", async () => {
   const { notices } = await started()

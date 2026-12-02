@@ -1,7 +1,8 @@
 """Match paths and text against manifest-declared guarded locations.
 
-Declarations support `~/`, `<repo>/`, and single-component `*` patterns; an
-enforcement-floor declaration may also use `<project>/`. Path
+Declarations support `~/`, `{repo}/`, single-component `*` patterns, and one
+`**` segment that stands for any number of directories; an enforcement-floor
+declaration may also use `{session}/`, without `**`. Path
 checks use written, expanded, and resolved spellings with filesystem case rules.
 Text checks use declaration fragments.
 
@@ -34,8 +35,8 @@ from json_records import pi_extensions
 HOME = os.path.expanduser("~")
 
 _HOME_PREFIX = "~/"
-_REPO_PREFIX = "<repo>/"
-_PROJECT_PREFIX = "<project>/"
+_REPO_PREFIX = "{repo}/"
+_PROJECT_PREFIX = "{session}/"
 
 # Keep the manifest beside the module so deployed copies carry it. Callers can
 # override it for tests.
@@ -69,7 +70,7 @@ class HarnessCommands:
     """One harness's command line.
 
     Its plugin maintenance commands, and the switches, switch values, and
-    variables that start a session without the hooks.
+    variables that start a session without the hooks or from another configuration.
     """
 
     program: str
@@ -78,7 +79,10 @@ class HarnessCommands:
     maintenance: tuple[tuple[str, ...], ...]
     switches: frozenset[str]
     value_switches: Mapping[str, re.Pattern[str]]
-    environment: frozenset[str]
+    # Variables that turn hooks or plugins off, or load a plugin in place.
+    switch_variables: frozenset[str]
+    # Variables that name a configuration directory, each with the directory read when it is unset, or "".
+    location_variables: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -157,7 +161,10 @@ _HARNESS_COMMAND_FIELDS: Mapping[str, Callable[[object], bool]] = {
     "maintenance": _is_string_list,
     "switches": _is_string_list,
     "value-switches": lambda value: isinstance(value, dict) and _is_string_list(list(value.values())),
-    "environment": _is_string_list,
+    "switch-variables": _is_string_list,
+    "location-variables": lambda value: (
+        isinstance(value, dict) and _is_string_list(list(value)) and all(isinstance(v, str) for v in value.values())
+    ),
     "aliases": lambda value: isinstance(value, dict) and _is_string_list([*value, *value.values()]),
 }
 
@@ -186,7 +193,8 @@ def _harness_commands(table: object) -> Mapping[str, HarnessCommands]:
             maintenance=tuple(tuple(entry.split()) for entry in body["maintenance"]),
             switches=frozenset(body["switches"]),
             value_switches=MappingProxyType(patterns),
-            environment=frozenset(body["environment"]),
+            switch_variables=frozenset(body["switch-variables"]),
+            location_variables=MappingProxyType(dict(body["location-variables"])),
         )
     return MappingProxyType(result)
 
@@ -300,6 +308,58 @@ def _from_records(raw: dict) -> dict:
     return manifest
 
 
+# The classes a user policy may add to. Every other table loosens a verdict or belongs to Sentinel.
+_USER_TABLES = ("guarded", "block")
+
+
+def user_policy_path(environment: Mapping[str, str] = os.environ, home: str = HOME) -> Path:
+    """Return where the user policy is: under `XDG_CONFIG_HOME` when that is an absolute path, else under `~/.config`."""
+    configured = environment.get("XDG_CONFIG_HOME", "")
+    base = configured if os.path.isabs(configured) else os.path.join(home, ".config")
+    return Path(base) / "sentinel" / "guarded-paths.toml"
+
+
+def _user_declarations(raw: dict, name: str) -> list[str]:
+    """Return the paths one user policy table declares; raise `ManifestError` on anything the table may not hold."""
+    table = raw.get(name, {})
+    if not isinstance(table, dict) or set(table) - {"description", "paths"}:
+        raise ManifestError(f"{name} holds keys other than `description` and `paths`")
+    records = table.get("paths", [])
+    if not isinstance(records, list):
+        raise ManifestError(f"{name}.paths must be a list of records")
+    paths = [_require_record(record, {"path", "reason"}, f"{name}.paths")["path"] for record in records]
+    if misplaced := [path for path in paths if path.startswith(_PROJECT_PREFIX)]:
+        raise ManifestError(f"a user policy may not use {_PROJECT_PREFIX}: " + ", ".join(misplaced))
+    _require_any_depth_form(paths)
+    return paths
+
+
+def _read_user_policy(path: Path) -> dict:
+    """Parse the user policy at `path`; an absent file is an empty one."""
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except (OSError, tomllib.TOMLDecodeError, RecursionError) as exc:
+        raise ManifestError(f"{path.name}: {exc}") from exc
+
+
+def load_user_policy(path: Path) -> dict[str, list[str]]:
+    """Return the guarded and block paths the user policy at `path` declares.
+
+    Raise `ManifestError` when the file cannot be read, does not parse, or
+    holds a table, key, or path a user policy may not hold. A misspelled table
+    name is an error and not an ignored entry, so no location is left
+    unprotected without a report.
+    """
+    raw = _read_user_policy(path)
+    if unknown := sorted(set(raw) - set(_USER_TABLES)):
+        allowed = " and ".join(f"`{name}`" for name in _USER_TABLES)
+        raise ManifestError(f"a user policy may hold only {allowed}; it holds " + ", ".join(unknown))
+    return {name: _user_declarations(raw, name) for name in _USER_TABLES}
+
+
 def expand(path: str) -> str:
     """Expand home notation and normalize traversal without following links.
 
@@ -386,12 +446,16 @@ def folds_case(path: str) -> bool:
         current = parent
 
 
+# A Git checkout or worktree holds `.git`; a Jujutsu workspace holds `.jj`, with or without `.git` beside it.
+_REPOSITORY_MARKERS = (".git", ".jj")
+
+
 @functools.cache
 def repo_root_of(path: str) -> str | None:
-    """Return the repository containing `path`, including worktrees, or `None`."""
+    """Return the Git or Jujutsu repository containing `path`, including worktrees and workspaces, or `None`."""
     current = path if os.path.isdir(path) else os.path.dirname(path)
     while current:
-        if os.path.lexists(os.path.join(current, ".git")):
+        if any(os.path.lexists(os.path.join(current, marker)) for marker in _REPOSITORY_MARKERS):
             return current
         parent = os.path.dirname(current)
         if parent == current:
@@ -429,16 +493,54 @@ _COMPONENT_GLOB = "[^/]*"
 _TEXT_GLOB = r"[^/\s]*"
 
 
+# A segment that is exactly `**` stands for any number of directories, including none.
+_ANY_DEPTH = "**"
+
+
 def _glob_expression(pattern: str, wildcard: str = _COMPONENT_GLOB) -> str:
     """Translate a declaration's `*` into a regular expression; `?` and `[` stay literal."""
     return re.escape(pattern).replace(r"\*", wildcard)
+
+
+def _segments_match(parts: list[str], patterns: list[str]) -> bool:
+    """Return whether each of `parts` matches the pattern at its position."""
+    return all(
+        re.fullmatch(_glob_expression(pattern), part) is not None
+        for part, pattern in zip(parts, patterns, strict=False)
+    )
+
+
+def _misused_any_depth(paths: Iterable[str]) -> list[str]:
+    """Return the declarations whose `**` is not one whole segment, used once, before the last, outside `{session}/`."""
+
+    def misused(path: str) -> bool:
+        parts = path.rstrip("/").split("/")
+        return (
+            parts.count(_ANY_DEPTH) != 1
+            or any(_ANY_DEPTH in part and part != _ANY_DEPTH for part in parts)
+            or parts[-1] == _ANY_DEPTH
+            or path.startswith(_PROJECT_PREFIX)
+        )
+
+    return [path for path in paths if _ANY_DEPTH in path and misused(path)]
+
+
+def _require_any_depth_form(paths: Iterable[str]) -> None:
+    if misused := _misused_any_depth(paths):
+        raise ManifestError(
+            f"`{_ANY_DEPTH}` must be one whole path segment, used once, before the last segment, "
+            f"and not under {_PROJECT_PREFIX}: " + ", ".join(misused)
+        )
 
 
 def _fragment_pattern(declaration: str) -> str:
     """Match declaration fragments on path boundaries, preserving glob components."""
     stem = _forward(fragment(declaration)).rstrip("/")
     right = rf"(?:$|{_BOUNDARY})"
-    return rf"(?:^|{_BOUNDARY}|(?<=:-)){_glob_expression(stem, _TEXT_GLOB)}{right}"
+    expression = _glob_expression(stem, _TEXT_GLOB).replace(
+        _glob_expression(_ANY_DEPTH + "/", _TEXT_GLOB), rf"(?:{_TEXT_GLOB}/)*"
+    )
+    return rf"(?:^|{_BOUNDARY}|(?<=:-)){expression}{right}"
 
 
 @dataclass(frozen=True)
@@ -447,6 +549,34 @@ class Match:
 
     declaration: str
     distance: int
+
+
+def _any_depth_distance(candidate_parts: list[str], declared_parts: list[str], directory: bool) -> int | None:
+    """Return the distance from the deepest location a `**` declaration names at or above the candidate."""
+    index = declared_parts.index(_ANY_DEPTH)
+    below = declared_parts[index + 1 :]
+    last = len(candidate_parts) - len(below)
+    if last < index or not _segments_match(candidate_parts[:index], declared_parts[:index]):
+        return None
+    for start in range(last, index - 1 if directory else last - 1, -1):
+        if _segments_match(candidate_parts[start : start + len(below)], below):
+            return last - start
+    return None
+
+
+def _any_depth_ancestor(parts: list[str], pattern: list[str]) -> bool:
+    """Return whether a directory is above a `**` declaration's `**`, or ends in the first names fixed after it.
+
+    A directory of any other name beneath the `**` could hold the location, and is not an ancestor.
+    """
+    index = pattern.index(_ANY_DEPTH)
+    below = pattern[index + 1 :]
+    beneath = parts[index:]
+    if not _segments_match(parts[:index], pattern[:index]):
+        return False
+    return not beneath or any(
+        _segments_match(beneath[-length:], below[:length]) for length in range(1, min(len(below), len(beneath) + 1))
+    )
 
 
 def _distance(candidate: str, declaration: str, directory: bool) -> int | None:
@@ -460,13 +590,12 @@ def _distance(candidate: str, declaration: str, directory: bool) -> int | None:
         return None
     candidate_parts = candidate.rstrip("/").split("/")
     declared_parts = declaration.rstrip("/").split("/")
+    if _ANY_DEPTH in declared_parts:
+        return _any_depth_distance(candidate_parts, declared_parts, directory)
     distance = len(candidate_parts) - len(declared_parts)
     if distance < 0 or (distance and not directory):
         return None
-    for part, pattern in zip(candidate_parts, declared_parts, strict=False):
-        if re.fullmatch(_glob_expression(pattern), part) is None:
-            return None
-    return distance
+    return distance if _segments_match(candidate_parts, declared_parts) else None
 
 
 class GuardedLocations:
@@ -481,7 +610,7 @@ class GuardedLocations:
     ) -> None:
         self.declarations = tuple(declarations)
         self.home = home
-        # A `<repo>/` declaration names a location in whichever checkout holds the
+        # A `{repo}/` declaration names a location in whichever checkout holds the
         # supplied path, so it has no chain until a path is matched against it.
         self._chains = {
             declaration: () if declaration.startswith(_REPO_PREFIX) else resolve_chain(expand_user(declaration, home))
@@ -510,7 +639,7 @@ class GuardedLocations:
 
     @property
     def chains(self) -> Mapping[str, tuple[str, ...]]:
-        """Each declaration's link chain, resolved once at construction; a `<repo>/` declaration's is empty."""
+        """Each declaration's link chain, resolved once at construction; a `{repo}/` declaration's is empty."""
         return MappingProxyType(self._chains)
 
     def normalize(self, text: str) -> str:
@@ -543,12 +672,10 @@ class GuardedLocations:
         parts = self._components(relative)
         for declaration in declarations:
             pattern = self._components(declaration)
-            if len(parts) >= len(pattern):
-                continue
-            if all(
-                re.fullmatch(_glob_expression(component), part) is not None
-                for part, component in zip(parts, pattern, strict=False)
-            ):
+            if _ANY_DEPTH in pattern:
+                if _any_depth_ancestor(parts, pattern):
+                    return True
+            elif len(parts) < len(pattern) and _segments_match(parts, pattern):
                 return True
         return False
 
@@ -783,11 +910,14 @@ class PathPolicy:
         manifest_path: Path = MANIFEST_PATH,
         invocation_path: str | None = None,
         error: str | None = None,
+        user_policy: Path | None = None,
+        user_policy_error: str | None = None,
     ) -> None:
         try:
             entries = _validate_manifest_shape(manifest, _TABLES)
         except (KeyError, TypeError) as exc:
             raise ManifestError(str(exc)) from exc
+        _require_any_depth_form(path for paths in entries.values() for path in paths)
         floor = entries.pop("enforcement-floor")
         if misplaced := [p for paths in entries.values() for p in paths if p.startswith(_PROJECT_PREFIX)]:
             raise ManifestError(f"only the enforcement floor may use {_PROJECT_PREFIX}: " + ", ".join(misplaced))
@@ -811,7 +941,10 @@ class PathPolicy:
         )
         self.home = home
         self.error = error
+        # Set when the user policy did not load; the shipped declarations are still judged.
+        self.user_policy_error = user_policy_error
         self._manifest_path = manifest_path
+        self._user_policy = user_policy
         self._invocation_path = invocation_path
         self._restrictions: dict[Restriction, None] = {}
         self._project_floors: dict[str | None, EnforcementFloor] = {}
@@ -833,12 +966,16 @@ class PathPolicy:
     def _floor_directories(self) -> tuple[Path, ...]:
         """Directories whose files are enforcement.
 
-        They are the manifest's, this module's, the launcher's, the plugin directory
-        holding this module, the Pi extensions of the repository that holds that
-        plugin directory, and each floor tree that is not a plugin install location.
+        They are the manifest's, the user policy's, this module's, the launcher's, the
+        plugin directory holding this module, the Pi extensions of the repository that
+        holds that plugin directory, and each floor tree that is not a plugin install
+        location. The user policy's directory is one whether or not it exists, so
+        creating the file is a write to enforcement.
         """
         module_directory = Path(__file__).resolve().parent
         directories = {self._manifest_path.parent, module_directory}
+        if self._user_policy is not None:
+            directories.add(self._user_policy.parent)
         if (module_directory.parent / ".claude-plugin" / "plugin.json").is_file():
             directories.add(module_directory.parent)
             # Pi's runner finds the plugin directory at plugins/sentinel/ in its repository.
@@ -859,7 +996,12 @@ class PathPolicy:
         enforcement = dict.fromkeys(
             [
                 str(self._manifest_path),
-                *(path for directory in self._floor_directories for path in _enforcement_files(directory)),
+                *(
+                    path
+                    for directory in self._floor_directories
+                    if self._user_policy is None or directory != self._user_policy.parent or directory.is_dir()
+                    for path in _enforcement_files(directory)
+                ),
                 *(
                     path
                     for chain in self._locations(self._floor_files).chains.values()
@@ -877,6 +1019,12 @@ class PathPolicy:
             for link in _link_declarations(Path(location))
         )
         trees = tuple(str(directory) + "/" for directory in self._floor_directories)
+        if self._user_policy is not None:
+            # The ancestor check reads home notation only, so a removal of a directory
+            # above the user policy asks where the user policy lies beneath the home.
+            directory = str(self._user_policy.parent)
+            if directory.startswith(self.home.rstrip("/") + "/"):
+                trees = (*trees, _HOME_PREFIX + os.path.relpath(directory, self.home) + "/")
         return EnforcementFloor(
             (*self._floor_declarations, *enforcement, *links, *trees),
             hook_directories=(*self._floor_trees, *trees),
@@ -1014,17 +1162,50 @@ _EMPTY_MANIFEST = {
 }
 
 
-def load_policy(manifest_path: Path = MANIFEST_PATH, *, invocation_path: str | None = None) -> PathPolicy:
-    """Build the policy for `manifest_path`, or an empty one naming why it could not be built.
-
-    A caller that holds the result alone knows both whether the manifest loaded
-    and what it declares, so no second binding can go stale against it.
-    """
+def _valid_user_block(path: Path) -> list[str]:
+    """Return the block paths of a user policy that failed to load, where its block table alone is valid."""
     try:
+        return _user_declarations(_read_user_policy(path), "block")
+    except ManifestError:
+        return []
+
+
+def with_user_policy(manifest: dict, user_policy: Path | None = None) -> tuple[dict, str | None]:
+    """Return `manifest` with the user policy's guarded and block paths added, and why the user policy did not load.
+
+    `user_policy` defaults to `user_policy_path()`. The user's declarations join
+    the shipped lists, so `PathPolicy` judges both by one precedence rule, under
+    which an added guarded or block declaration cannot weaken a verdict.
+
+    A user policy that does not load adds its block paths where that table
+    alone is valid, and nothing else.
+    """
+    path = user_policy_path() if user_policy is None else user_policy
+    try:
+        user, fault = load_user_policy(path), None
+    except ManifestError as exc:
+        user, fault = {"guarded": [], "block": _valid_user_block(path)}, f"user policy {path}: {exc}"
+    added = {name: {**manifest[name], "paths": [*manifest[name]["paths"], *user[name]]} for name in _USER_TABLES}
+    return {**manifest, **added}, fault
+
+
+def load_policy(
+    manifest_path: Path = MANIFEST_PATH, *, invocation_path: str | None = None, user_policy: Path | None = None
+) -> PathPolicy:
+    """Build the policy for `manifest_path` and the user policy, or an empty one naming why it could not be built.
+
+    A caller that holds the result alone knows whether each file loaded and
+    what they declare, so no second binding can go stale against it.
+    """
+    location = user_policy_path() if user_policy is None else user_policy
+    try:
+        manifest, fault = with_user_policy(load_manifest(manifest_path), location)
         return PathPolicy(
-            load_manifest(manifest_path),
+            manifest,
             manifest_path=manifest_path,
             invocation_path=invocation_path,
+            user_policy=location,
+            user_policy_error=fault,
         )
     except Exception as exc:  # noqa: BLE001 -- the caller decides what a failed load does to a tool call
         return PathPolicy(_EMPTY_MANIFEST, manifest_path=manifest_path, error=str(exc))

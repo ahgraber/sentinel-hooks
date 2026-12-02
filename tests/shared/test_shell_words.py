@@ -548,6 +548,16 @@ def test_a_here_document_body_is_one_word(lexer, shell_world, command, body):
     assert segments[0][1].value == body
 
 
+def test_a_delimiter_that_bash_versions_decode_differently_has_no_reading(lexer, shell_world):
+    """Validates: AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable.
+
+    Bash 3.2 ends the body at a line that reads `E\\u004fF`, and bash 4 and later at `EOF`.
+    """
+    _, repository = shell_world
+
+    assert lexer.lex("cat <<$'E\\u004fF'\nbody\nEOF", str(repository)) is None
+
+
 @pytest.mark.parametrize("command", ["cat <<EOF\n$X /guarded/file\nEOF", "cat <<EOF\n`x` /guarded/file\nEOF"])
 def test_an_unquoted_body_with_an_expansion_is_unresolvable(lexer, shell_world, command):
     _, repository = shell_world
@@ -771,11 +781,9 @@ def test_bare_word_after_unknown_cd_is_unresolvable(lexer, shell_world):
     [
         (r"\e", "\x1b"),
         (r"\cA", "\x01"),
-        (r"\c?", "\x7f"),
         (r"\101", "A"),
         (r"\x41", "A"),
-        (r"\u0041", "A"),
-        (r"\U00000041", "A"),
+        (r"\\u0041", r"\u0041"),
         (r"\xc3\xa9", "é"),
         (r"\xff", "\udcff"),
         (r"a\0discarded", "a"),
@@ -787,6 +795,30 @@ def test_ansi_c_escapes_match_bash_characters(lexer, shell_world, body, expected
     segments = lexer.lex(f"cat $'{body}'", str(repository))
 
     assert segments[0][1].value == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "current", "legacy"),
+    [
+        (r"\c?", "\x7f", "\x1f"),
+        (r"dir/\u0041", "dir/A", r"dir/\u0041"),
+        (r"dir/\U00000041", "dir/A", r"dir/\U00000041"),
+        (r"dir/a\c", r"dir/a\c", "dir/a\\"),
+    ],
+)
+def test_an_ansi_c_escape_that_bash_versions_decode_differently_is_unresolvable(
+    lexer, shell_world, body, current, legacy
+):
+    """Validates: AnEscapeThatBashVersionsDecodeDifferentlyIsUnresolvable.
+
+    `current` is the word bash 4 and later pass, and `legacy` the word bash 3.2 passes.
+    """
+    _, repository = shell_world
+
+    word = lexer.lex(f"cat $'{body}'", str(repository))[0][1]
+
+    assert (word.kind, word.value) == ("unresolvable", current)
+    assert {current, legacy} <= set(word.paths)
 
 
 def test_glob_in_command_position_has_only_one_command_word(lexer, shell_world):
@@ -931,6 +963,45 @@ def test_cd_without_an_operand_enters_home(lexer, shell_world):
     segments = lexer.lex("cd && cat a", str(repository))
 
     assert segments[1].directories == (str(home),)
+
+
+@pytest.mark.parametrize(
+    ("command", "leads"),
+    [
+        ('MODE="$VALUE" cat', [True, False]),
+        ("MODE=$(true) cat", [True, False]),
+        ("MODE=1 cat", [True, False]),
+        # A quoted name makes the word the program, and a word after the program is an argument.
+        ('"MODE=$VALUE" cat', [False, False]),
+        ('cat MODE="$VALUE"', [False, False]),
+    ],
+)
+def test_an_assignment_before_the_command_word_leads_whether_or_not_its_value_resolves(
+    lexer, shell_world, command, leads
+):
+    _, repository = shell_world
+
+    words = lexer.lex(command, str(repository))[0]
+
+    assert [lexer.leads_as_assignment(word) for word in words] == leads
+
+
+@pytest.mark.parametrize("first", ['MODE="$VALUE" echo start', 'MODE="$VALUE"', "MODE=$(true)"])
+def test_an_assignment_whose_value_does_not_resolve_leaves_the_directory_known(lexer, shell_world, first):
+    _, repository = shell_world
+
+    words = lexer.lex(f"{first}\ncat notes", str(repository))[-1]
+
+    assert [(word.value, word.kind) for word in words] == [("cat", "command"), ("notes", "plain word")]
+
+
+@pytest.mark.parametrize("first", ['"$VALUE" start', 'HOME="$VALUE"', 'CDPATH="$VALUE" echo start'])
+def test_an_unknown_program_or_a_directory_variable_leaves_the_directory_unknown(lexer, shell_world, first):
+    _, repository = shell_world
+
+    words = lexer.lex(f"{first}\ncat notes", str(repository))[-1]
+
+    assert words[-1].kind == "unresolvable"
 
 
 @pytest.mark.parametrize(

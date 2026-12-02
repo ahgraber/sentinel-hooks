@@ -1,0 +1,34 @@
+# Your Sentinel policy: locations on this computer that Sentinel protects in
+# addition to the ones it ships with. It can add protection and cannot remove any.
+#
+# Save this file as ~/.config/sentinel/guarded-paths.toml, or as
+# $XDG_CONFIG_HOME/sentinel/guarded-paths.toml if you set XDG_CONFIG_HOME.
+# Sentinel reads it in every agent, on each action.
+#
+# How to write a path:
+#   ~/notes/            a directory beneath your home, and everything in it
+#   ~/notes/plan.md     one file
+#   ~/work/*/deploy/    * matches any one name
+#   {repo}/deploy/      that directory at the top of every Git or Jujutsu checkout
+#   {repo}/**/deploy/   ** matches any number of directories, so that directory at any depth
+# Write a location beneath your home with ~/ and not as /Users/you/... or /home/you/...
+#
+# This file may hold the [guarded] and [block] tables only, and each record
+# holds `path` and `reason` only. Sentinel reports any other table or key when
+# a session starts, and then asks before each action that changes a file until
+# you correct this file.
+
+[guarded]
+# An agent can read a guarded location. Sentinel asks you before the agent
+# changes it or runs a program from it.
+#
+# [[guarded.paths]]
+# path = "~/notes/"
+# reason = "my notes"
+
+[block]
+# An agent cannot read, change, or run a blocked location, and Sentinel does not ask.
+#
+# [[block.paths]]
+# path = "~/vault/"
+# reason = "exported account records"
