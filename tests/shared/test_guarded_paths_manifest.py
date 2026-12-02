@@ -20,8 +20,8 @@ import pytest
 
 MANIFEST = HOOKS_DIR / "guarded-paths.toml"
 
-_ACCEPTED_PREFIXES = ("~/", "<repo>/")
-_FLOOR_PREFIXES = (*_ACCEPTED_PREFIXES, "<project>/")
+_ACCEPTED_PREFIXES = ("~/", "{repo}/")
+_FLOOR_PREFIXES = (*_ACCEPTED_PREFIXES, "{session}/")
 
 
 def _all_path_entries(manifest: dict) -> list[str]:
@@ -50,10 +50,10 @@ class TestManifestShape:
     def test_every_entry_uses_accepted_notation(self) -> None:
         for entry in _all_path_entries(load_manifest(MANIFEST)):
             assert entry.startswith(_ACCEPTED_PREFIXES) or "*" in entry, (
-                f"'{entry}' uses neither ~/, <repo>/, nor glob notation"
+                f"'{entry}' uses neither ~/, {{repo}}/, nor glob notation"
             )
         for entry in load_manifest(MANIFEST)["enforcement-floor"]["paths"]:
-            assert entry.startswith(_FLOOR_PREFIXES), f"'{entry}' uses none of ~/, <repo>/, <project>/"
+            assert entry.startswith(_FLOOR_PREFIXES), f"'{entry}' uses none of ~/, {{repo}}/, {{session}}/"
 
     def test_a_path_with_no_reason_does_not_load(self, tmp_path: Path) -> None:
         manifest = tmp_path / "guarded-paths.toml"
@@ -223,10 +223,11 @@ class TestManifestLoadFailure:
             check=False,
         )
 
-    def test_sensitive_block_list_survives_an_unrelated_missing_table(self, hooks_copy):
+    @pytest.mark.parametrize("table", ["exceptions", "guarded"])
+    def test_sensitive_block_list_survives_an_unrelated_missing_table(self, hooks_copy, table):
         manifest = hooks_copy / "guarded-paths.toml"
         data = load_manifest(manifest)
-        del data["exceptions"]
+        del data[table]
         manifest.write_text(dump_manifest(data))
         result = self._run(
             hooks_copy,

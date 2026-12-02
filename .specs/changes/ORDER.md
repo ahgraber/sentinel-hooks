@@ -1,48 +1,69 @@
 # Change order
 
-This file records the order in which active changes apply, and why.
-A change not listed here has no ordering dependency on another active change.
-Remove an entry when its change is archived.
+Last reviewed: 2026-12-01
+
+This file lists the active changes whose order matters, and why.
+Refer to a change by its directory name, never by its position in a list.
+Update this file when a change is proposed, archived, or reordered.
+
+## Priority
+
+Cut `plugin-v0.1.0` and `pi-v0.1.0` before the next change is applied.
 
 ## Sequence
 
-1. `multi-line-command-lexing`
-2. `single-command-rule-engine`
+| Change                              | Starts after                       |
+| ----------------------------------- | ---------------------------------- |
+| `multi-line-command-lexing`         | (none)                             |
+| `single-command-rule-engine`        | `multi-line-command-lexing` synced |
+| `program-semantics-table`           | (none)                             |
+| `recursive-credential-read-refusal` | `program-semantics-table` synced   |
+| `script-content-judging`            | `program-semantics-table` synced   |
 
-`multi-line-command-lexing` comes first.
-With the lexer able to read newline commands, `single-command-rule-engine` reads every command through the lexer and drops its quote-splice rewrite.
-In the other order, the rule engine keeps the rewrite for newline commands, and the lexing change has to retire it afterward.
+## Rationale
 
-A second sequence:
+### `single-command-rule-engine`
 
-1. `program-semantics-table`
-2. `recursive-credential-read-refusal`
-3. `sensitive-path-word-narrowing` (stub)
+- **After `multi-line-command-lexing` (rework):** with the lexer able to read newline commands, this change reads every command through the lexer and drops its quote-splice rewrite.
+  In the other order it keeps the rewrite for newline commands, and `multi-line-command-lexing` retires the rewrite afterward.
 
-`program-semantics-table` comes first.
-`script-content-judging` (stub) also starts after `program-semantics-table`, whose catalog says which word each interpreter runs as a script; it does not wait on the other two.
-Its catalog holds the recursive readers as rows, so `recursive-credential-read-refusal` adds rows instead of a fourth per-program table in `bash_commands.py`.
-`sensitive-path-word-narrowing` needs the catalog's effect typing and the evidence its proposal names before it starts.
+### `recursive-credential-read-refusal`
 
-## Shared specs
+- **After `program-semantics-table` (rework):** the catalog holds the recursive readers as rows, so this change adds rows.
+  In the other order it adds a fourth per-program table to `bash_commands.py`, and `program-semantics-table` moves that table afterward.
 
-These changes do not depend on each other, but their delta specs modify the same baseline spec.
-The change that syncs second rebases its delta on the synced text.
+### `script-content-judging`
 
-- `sensitive-path-blocking`: `multi-line-command-lexing`, `recursive-credential-read-refusal`, and `program-semantics-table`.
-- `hook-tampering-blocking` `UnrecognizedCommandsAreGated`: `multi-line-command-lexing` and `program-semantics-table` modify it.
-  `program-semantics-table` moves the harness command table into its program catalog.
-- `dangerous-bash-blocking`: `single-command-rule-engine` and `program-semantics-table`.
-  `program-semantics-table` owns the privilege-escalation rule; `single-command-rule-engine` does not add its own.
-  Both replace or render from the program-reading helpers in `bash_commands.py`; the change that lands second builds on what the first left.
+- **After `program-semantics-table` (capability):** the catalog says which word each interpreter runs as a script.
+
+## Shared requirements
+
+The change that syncs second copies the requirement again from the synced baseline.
+
+- `hook-tampering-blocking`: `UnrecognizedCommandsAreGated`: `multi-line-command-lexing`, `program-semantics-table`.
+- `shell-lexing`: `EveryWordHasAKind`: `multi-line-command-lexing`, `program-semantics-table`.
+
+## Shared code
+
+These changes edit the same code and share no requirement.
+The change that lands second builds on what the first left.
+
+- The program-reading helpers in `bash_commands.py`: `single-command-rule-engine` and `program-semantics-table`.
+  `program-semantics-table` owns the privilege-escalation rule, and `single-command-rule-engine` does not add its own.
+- The readers that find a segment's program in `shell_words.py` and `bash_commands.py`: `multi-line-command-lexing` and `program-semantics-table`.
+  Each reader skips an assignment whose value holds an expansion; a reader that a later change adds does the same.
+
+## Not scheduled
+
+| Change                          | Starts when                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------------- |
+| `sensitive-path-word-narrowing` | `program-semantics-table` is archived, and the evidence its proposal names exists |
+| `formal-verification`           | the behavior it checks is implemented                                             |
 
 ## Independent
 
+- `user-policy-widening`
+- `codex-session-start-errors`
 - `pi-subagent-enforcement`
-- `path-directory-guarding` (stub); it uses the host inventory `program-semantics-table` produces, but does not wait for that change.
-- `windows-support` (stub)
-
-## Satisfied prerequisites
-
-`guarded-path-classes` and `security-posture-alignment` are archived (2026-10-13).
-Every active change that named them as a prerequisite can start.
+- `path-directory-guarding`
+- `windows-support`

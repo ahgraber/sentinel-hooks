@@ -22,5 +22,6 @@ user_guide:
     contents:
       - install.qmd
       - asks-and-refusals.qmd
+      - user-policy.qmd
       - session-start-report.qmd
       - limits.qmd

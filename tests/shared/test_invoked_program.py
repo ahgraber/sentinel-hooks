@@ -31,6 +31,14 @@ def test_wrappers_are_removed_in_any_order(command):
     assert _invoked(command) == ["ls", "-la"]
 
 
+@pytest.mark.parametrize(
+    "command",
+    ['A="$B" ls -la', "A=$(true) ls -la", 'A="$B" C=1 ls -la', 'C=1 A="$B" sudo ls -la', 'A="$B" env ls -la'],
+)
+def test_an_assignment_whose_value_does_not_resolve_is_not_the_program(command):
+    assert _invoked(command) == ["ls", "-la"]
+
+
 @pytest.mark.parametrize("command", ["command -v ls", "command -V ls", "sudo command -v ls", "builtin command -v ls"])
 def test_a_program_lookup_runs_no_program(command):
     assert _invoked(command) == []

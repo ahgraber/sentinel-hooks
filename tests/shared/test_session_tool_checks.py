@@ -26,7 +26,7 @@ def session(tmp_path):
     return hooks, home, data
 
 
-def run_session(session, agent="claude", pin=None, defect=None):
+def run_session(session, agent="claude", pin=None, defect=None, project=None):
     hooks, home, data = session
     manifest = hooks / "guarded-paths.toml"
     manifest.write_text(dump_manifest(data) if data["exceptions"] else "exceptions = []\n" + dump_manifest(data))
@@ -42,7 +42,7 @@ def run_session(session, agent="claude", pin=None, defect=None):
         env["CLAUDE_CODE_SHELL"] = pin
     return subprocess.run(
         ["bash", str(hooks / "session-tool-checks.sh")],
-        input=json.dumps({"hook_event_name": "SessionStart"}),
+        input=json.dumps({"hook_event_name": "SessionStart", **({"cwd": str(project)} if project else {})}),
         capture_output=True,
         text=True,
         check=False,
@@ -116,6 +116,71 @@ def test_a_shell_warning_is_still_reported_when_the_manifest_cannot_be_loaded(se
     assert result.returncode == 2
     assert "CLAUDE_CODE_SHELL is /bin/zsh" in result.stderr
     assert "guarded-paths.toml could not be loaded" in result.stderr
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex", "copilot", "pi"])
+@pytest.mark.parametrize("broken", [("manifest",), ("user policy",), ("manifest", "user policy")])
+def test_a_policy_file_that_does_not_load_does_not_stop_the_settings_report(session, broken, agent):
+    """Validates: ShippedManifestFailsToLoad, UserPolicyFailsToLoad, BothPolicyFilesFailToLoad."""
+    _, home, _ = session
+    (home / ".codex").mkdir()
+    settings = home / ".codex" / "config.toml"
+    settings.write_text("[features]\nhooks = false\n")
+    # A settings file of the project, beside the one of the user.
+    project = home / "work"
+    (project / ".claude").mkdir(parents=True)
+    project_settings = project / ".claude" / "settings.json"
+    project_settings.write_text('{"disableAllHooks": true}')
+    user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
+    if "user policy" in broken:
+        user_policy.parent.mkdir(parents=True)
+        user_policy.write_text("[guarded\n")
+
+    result = run_session(
+        session, agent=agent, pin="/bin/bash", defect="unparsable" if "manifest" in broken else None, project=project
+    )
+
+    assert result.returncode == 2
+    assert "Codex: `features.hooks` is false" in result.stderr
+    assert str(settings) in result.stderr
+    assert str(project_settings) in result.stderr
+    assert ("Error: guarded-paths.toml could not be loaded" in result.stderr) is ("manifest" in broken)
+    assert (f"Error: the user policy {user_policy}" in result.stderr) is ("user policy" in broken)
+
+
+@pytest.mark.parametrize("marker", [".git", ".jj", None])
+def test_project_settings_are_read_from_the_repository_root_down(session, tmp_path, marker):
+    """Validates: JujutsuWorkspaceWithoutGit, DirectoryThatIsNotARepository.
+
+    Outside a repository, the session's own directory is the only project directory.
+    """
+    top = tmp_path / "work"
+    project = top / "packages" / "api"
+    project.mkdir(parents=True)
+    if marker:
+        (top / marker).mkdir()
+    (top / ".codex").mkdir()
+    settings = top / ".codex" / "config.toml"
+    settings.write_text("[features]\nhooks = false\n")
+
+    result = run_session(session, agent="codex", pin="/bin/bash", project=project)
+
+    assert (str(settings) in result.stderr) is bool(marker)
+
+
+def test_a_user_block_declaration_at_a_grant_is_reported_as_a_conflict(session):
+    """Validates: UserDeclarationReachesEveryConsumer."""
+    _, home, data = session
+    data["write-through"]["paths"] = ["~/memory/"]
+    user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
+    user_policy.parent.mkdir(parents=True)
+    user_policy.write_text('[[block.paths]]\npath = "~/memory/"\nreason = "mine"\n')
+
+    result = run_session(session, pin="/bin/bash")
+
+    assert result.returncode == 0
+    assert "write-through declaration ~/memory/ conflicts with block declaration ~/memory/" in result.stderr
+    assert "Error" not in result.stderr
 
 
 def test_a_floor_file_with_a_defect_is_reported_and_the_session_proceeds(session):

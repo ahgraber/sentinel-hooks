@@ -21,6 +21,20 @@ For example:
 Set your agent's sandbox to deny reads of your credential files, and limit its network access.
 Then a command that gets past Sentinel still cannot read those files or send them off your computer.
 
+## Some project files that an agent loads are not covered
+
+Sentinel asks before an agent changes a [project file that an agent loads when it starts](asks-and-refusals.qmd#project-files-that-an-agent-loads-when-it-starts).
+Three cases are outside that list:
+
+- An instruction file, an agent definition, a command, or a skill in a directory that is not a Git or Jujutsu checkout.
+  Outside a checkout, Sentinel asks only for the files that start a program and for settings files.
+- A whole directory that holds one of these files, when an agent removes it or moves it into a checkout.
+  Sentinel asks only when the list names that directory or the directory holds one the list names, such as `.pi` or `.claude`.
+- A script that a hook or a settings file names, when the script is at a path of the project's own choice.
+  Sentinel asks before a change to the file that names the script.
+
+To cover a file of your own in every checkout, add it to [your policy file](user-policy.qmd) with a `{repo}/` path, or with `{repo}/**/` for any depth.
+
 ## Agent configuration options can remove the protection Sentinel depends on
 
 Sentinel depends on your agent's sandbox and permission settings.

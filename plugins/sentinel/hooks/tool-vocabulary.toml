@@ -753,9 +753,15 @@ reason = "a subagent child's review tool; children are refused with `subagent`"
 #   loaded in place of the installed one. The hook refuses them on every agent.
 # - `value-switches`: options refused when their value, or the text of the file
 #   the value names, matches the regular expression.
-# - `environment`: variables refused when assigned anywhere in the command. A
-#   variable that moves the harness's home, `HOME` among them, starts the session
-#   from a configuration that need not install Sentinel.
+# - `switch-variables`: variables that turn hooks or plugins off, or load a plugin
+#   in place. A command that starts a session is refused when it changes one.
+# - `location-variables`: variables that name where the harness or Sentinel reads
+#   its configuration, each with the directory read when the variable is unset,
+#   or "" where no evidence shows the harness reads that directory as it reads an
+#   unset variable. A command that starts a session is refused when it gives one
+#   another directory than the intercepting session reads. With "", any
+#   assignment differs from the unset variable. `XDG_CONFIG_HOME` moves the user
+#   policy, and its default is the directory `guarded_paths.user_policy_path` reads.
 # - `aliases`: words the harness reads as another word.
 
 [harness-commands.claude]
@@ -781,14 +787,15 @@ switches = ["--bare", "--safe-mode", "--restricted", "--plugin-dir", "--plugin-u
 # A `--setting-sources` list without `user` skips the user settings, where `enabledPlugins` turns Sentinel on
 # (Claude Code 2.1.330 bundle, read 2026-11-26). The value must hold a letter, since a file it names reads as "".
 value-switches = { "--settings" = 'disableAllHooks|"sentinel@[^"]*"\s*:\s*false', "--setting-sources" = '^(?![^\n]*\buser\b)[^\n]*[a-z]' }
-environment = [
+switch-variables = [
   "CLAUDE_CODE_SIMPLE",
   "CLAUDE_CODE_SAFE_MODE",
   "CLAUDE_CODE_RESTRICTED",
   "CLAUDE_CODE_PLUGIN_DIRS",
-  "CLAUDE_CONFIG_DIR",
-  "HOME",
 ]
+# `CLAUDE_CONFIG_DIR` has no default: set to `~/.claude`, Claude Code 2.1.330 reads its state file at
+# `~/.claude/.claude.json` and not at `~/.claude.json` (probe, 2026-11-29).
+location-variables = { CLAUDE_CONFIG_DIR = "", HOME = "", XDG_CONFIG_HOME = "~/.config" }
 
 [harness-commands.codex]
 source = "`codex --help`, `codex plugin [marketplace] --help`, and `codex features --help`, codex-cli 0.171.0"
@@ -805,7 +812,9 @@ maintenance = [
 switches = []
 # An override sets one key, or a whole table as a TOML inline table, so a table value that names the key counts too.
 value-switches = { "--disable" = '^(hooks|plugins)$', "-c" = '^\s*(features\.(hooks|plugins)|plugins\..+\.enabled)\s*=|^\s*features\s*=.*\b(hooks|plugins)["\x27]?\s*=|^\s*plugins\s*(\.[^=]*)?=.*\benabled\b', "--config" = '^\s*(features\.(hooks|plugins)|plugins\..+\.enabled)\s*=|^\s*features\s*=.*\b(hooks|plugins)["\x27]?\s*=|^\s*plugins\s*(\.[^=]*)?=.*\benabled\b' }
-environment = ["CODEX_HOME", "HOME"]
+switch-variables = []
+# `codex features list` prints the same with `CODEX_HOME` unset and set to `~/.codex` (probe, codex-cli 0.171.0, 2026-11-29).
+location-variables = { CODEX_HOME = "~/.codex", HOME = "", XDG_CONFIG_HOME = "~/.config" }
 
 [harness-commands.copilot]
 source = "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"
@@ -825,7 +834,9 @@ maintenance = [
 ]
 switches = ["--plugin-dir", "--config-dir"]
 value-switches = {}
-environment = ["COPILOT_HOME", "HOME"]
+switch-variables = []
+# `copilot plugin list` prints the same with `COPILOT_HOME` unset and set to `~/.copilot` (probe, Copilot CLI 1.0.114, 2026-11-29).
+location-variables = { COPILOT_HOME = "~/.copilot", HOME = "", XDG_CONFIG_HOME = "~/.config" }
 
 [harness-commands.pi]
 source = "`pi --help`, Pi 1.4.0"
@@ -834,4 +845,6 @@ program = "pi"
 maintenance = ["remove", "uninstall", "update", "config"]
 switches = ["--no-extensions", "-ne", "--extension", "-e"]
 value-switches = {}
-environment = ["PI_CODING_AGENT_DIR", "HOME"]
+switch-variables = []
+# `pi list` prints the same with `PI_CODING_AGENT_DIR` unset and set to `~/.pi/agent` (probe, Pi 1.4.0, 2026-11-29).
+location-variables = { PI_CODING_AGENT_DIR = "~/.pi/agent", HOME = "", XDG_CONFIG_HOME = "~/.config" }

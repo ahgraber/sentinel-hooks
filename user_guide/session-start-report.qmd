@@ -83,6 +83,18 @@ Warning: Codex: ~/.codex/config.toml could not be read as toml, so its settings 
 Sentinel did not check the settings in that file.
 Correct the file's syntax.
 
+### Your policy file does not load
+
+```text
+Error: the user policy /Users/you/.config/sentinel/guarded-paths.toml could not be loaded: a user policy may hold only `guarded` and `block`; it holds blocked. Its declarations are not in force. Mutating calls will ask for approval until it is repaired, or be refused where the agent cannot prompt.
+```
+
+Sentinel read the policy file you wrote and could not use it.
+The finding names the file and the reason.
+Until you correct the file, the locations it declares are not protected, except those in a `block` table that is valid by itself.
+Sentinel still applies its own policy, and it asks you before each action that changes a file, or refuses the action where the agent cannot ask.
+Correct the file in your own editor, then start a new session.
+
 ### Sentinel's own files are damaged
 
 A finding that names a file inside the Sentinel install means that file is missing or damaged.

@@ -15,31 +15,72 @@ from __future__ import annotations
 import atexit
 import functools
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+import tomllib
 
 REPO_ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / ".specs").is_dir())
 HOOKS_DIR = REPO_ROOT / "plugins" / "sentinel" / "hooks"
-# Variables a hook reads that point it at a developer's own harness setup, or
-# that a harness sets in the shell the suite runs from.
-HARNESS_VARIABLES = (
-    "AI_HOOK_AGENT",
-    "CDPATH",
-    "CLAUDE_CODE_SHELL",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "COPILOT_HOME",
-    "PI_CODING_AGENT_DIR",
+
+
+def _session_variables() -> set[str]:
+    """Every variable a hook compares with the session's own value, apart from `HOME`."""
+    tables = tomllib.loads((HOOKS_DIR / "tool-vocabulary.toml").read_text())["harness-commands"]
+    return {
+        name
+        for table in tables.values()
+        for name in (*table.get("switch-variables", ()), *table.get("location-variables", {}))
+    } - {"HOME"}
+
+
+# Variables a hook reads that point it at a developer's own harness setup or
+# user policy, or that a harness sets in the shell the suite runs from.
+HARNESS_VARIABLES = tuple(
+    sorted(
+        {
+            "AI_HOOK_AGENT",
+            "CDPATH",
+            "CLAUDE_CODE_SHELL",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+            "PI_CODING_AGENT_DIR",
+            "XDG_CONFIG_HOME",
+        }
+        | _session_variables()
+    )
+)
+# Variables that point `git` at a repository other than the one in its working
+# directory. Git sets them for a hook and for `git rebase --exec`, so a suite run
+# from either would otherwise commit and tag in the developer's repository.
+# The list is the output of `git rev-parse --local-env-vars`, git 2.54.
+GIT_REPOSITORY_VARIABLES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
 )
 TEST_HOME_VARIABLE = "SENTINEL_TEST_HOME"
 
 
 @functools.cache
 def isolate_test_environment() -> Path:
-    """Give the rest of the test process a new empty `HOME` and no harness variables, once.
+    """Give the rest of the test process a new empty `HOME`, no harness variables, and no Git repository variables, once.
 
     Call it before anything imports `guarded_paths`, which reads `HOME` on import.
     uv keeps its cache and its Pythons where the real home puts them, unless an
@@ -53,7 +94,7 @@ def isolate_test_environment() -> Path:
     inherited = os.environ.get(TEST_HOME_VARIABLE)
     if inherited:
         return Path(inherited)
-    for name in HARNESS_VARIABLES:
+    for name in (*HARNESS_VARIABLES, *GIT_REPOSITORY_VARIABLES):
         os.environ.pop(name, None)
     real = Path.home()
     if "XDG_CACHE_HOME" not in os.environ:
@@ -112,11 +153,12 @@ def manifest_floor() -> list[str]:
     return list(guarded_paths.load_manifest()["enforcement-floor"]["paths"])
 
 
-def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=()):
+def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=(), user_policy=None):
     """A policy over `world` declaring the given paths in each class, with no exceptions.
 
     The floor defaults to the one the repository's manifest declares; `plugins`
-    marks floor directories as plugin install locations.
+    marks floor directories as plugin install locations; `user_policy` is where
+    the user policy is, whether or not a file is there.
     """
     import guarded_paths
 
@@ -132,7 +174,7 @@ def policy(world, guarded=(), block=(), run=(), write=(), floor=None, plugins=()
         "write-through": {"paths": list(write)},
         "exceptions": [],
     }
-    return guarded_paths.PathPolicy(data, home=str(home), manifest_path=manifest)
+    return guarded_paths.PathPolicy(data, home=str(home), manifest_path=manifest, user_policy=user_policy)
 
 
 def install_policy(monkeypatch, hook, policy) -> None:
@@ -159,3 +201,8 @@ def dump_manifest(data: dict) -> str:
         for path in value["paths"]:
             lines += [f"[[{section}.paths]]", f"path = {_quote(path)}", 'reason = "test"']
     return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    # The Node tests read the list here, so one place names the variables every suite runs without.
+    print(json.dumps([*HARNESS_VARIABLES, *GIT_REPOSITORY_VARIABLES]))
