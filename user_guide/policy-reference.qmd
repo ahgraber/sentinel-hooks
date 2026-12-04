@@ -1,0 +1,60 @@
+---
+title: User policy reference
+---
+
+This page gives the exact rules for the user policy file, the file in which you declare locations that Sentinel protects in addition to its built-in ones.
+To create the file step by step, see [Protect your own locations](user-policy.qmd).
+
+## File location and reload
+
+Sentinel reads `~/.config/sentinel/guarded-paths.toml`.
+When `XDG_CONFIG_HOME` is an absolute path, Sentinel reads `$XDG_CONFIG_HOME/sentinel/guarded-paths.toml` instead; an unset, empty, or relative value keeps the default location.
+
+To add protection beyond Sentinel's built-in rules, you must create this file yourself; until you do, Sentinel applies only its built-in rules.
+Sentinel reads the policy only from this location, so the policy is set per user, not per project, and it applies in every project you open.
+Sentinel reads the file again on each action, so a saved change applies to the next action in every agent.
+
+## Tables and records
+
+| Entry | Meaning |
+| --- | --- |
+| `[guarded]` | Reads proceed. Changes and running a program from the location require approval. |
+| `[block]` | Reads, changes, and running a program from the location are refused. |
+| `[[guarded.paths]]` or `[[block.paths]]` | One location record. Repeat it to declare another location. |
+| `path` | A nonempty string that names the location. Required in each record. |
+| `reason` | A nonempty string that explains the protection. Required in each record. |
+| `description` | An optional description at the table level. |
+
+The entries in this table are the only ones the file accepts; any other table or key makes the file [invalid](#invalid-files).
+The [commented template](user-policy.qmd#create-the-file) also ships in the Sentinel install as `guarded-paths.template.toml`.
+
+## Path forms
+
+| Path | Coverage |
+| --- | --- |
+| `~/notes/` | The directory beneath your home and its contents. |
+| `~/notes/plan.md` | One file. |
+| `~/work/*/deploy/` | `*` matches within one path component. |
+| `{repo}/deploy/` | That directory at the root of each Git or Jujutsu checkout. |
+| `{repo}/**/deploy/` | That directory at any depth in each checkout, including its root. |
+
+A path can hold one `**`, as a whole inner path component followed by `/`.
+`~/notes**/x`, `~/**/one/**/x`, and `~/notes/**` break that rule and are invalid.
+The `{session}/` form appears in Sentinel's built-in rules only; a user policy rejects it.
+
+Sentinel uses `~/` to represent your home directory.
+An absolute path such as `/Users/you/notes/` protects the same files, but only the `~/` form also covers a command that moves a directory above the location or changes that directory's permissions.
+
+## Protection cannot be reduced
+
+Your [user policy](user-policy.qmd) declarations add to Sentinel's built-in protection and leave all of it in force, so a guarded declaration for `~/.ssh/` still leaves private SSH keys unreadable.
+Sentinel checks commands against your locations with the same method it uses for its built-in rules, and the same [limits](limits.qmd) apply.
+
+## Invalid files
+
+An unreadable file, invalid TOML, an unknown table or key, or an invalid record produces a [session-start finding](session-start-report.qmd#your-policy-file-does-not-load).
+Until you repair the file:
+
+- Sentinel applies its built-in policy.
+- Of your declarations, only a `block` table that is valid by itself applies.
+- Each action that changes a file requires approval, or is refused where the agent cannot ask.

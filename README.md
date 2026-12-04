@@ -1,96 +1,46 @@
 # Sentinel
 
-Sentinel checks each action a coding agent takes before the action runs.
-It adds a layer of oversight on top of each agent's own sandbox, permissions, and approval settings.
-It supports Claude Code, Codex, GitHub Copilot CLI, GitHub Copilot in VS Code, and Pi, and it applies the same policy in each.
+Sentinel checks each command and file action that a coding agent proposes, and stops the riskiest ones before they run.
+It works in Claude Code, Codex, GitHub Copilot CLI, GitHub Copilot in VS Code, and Pi, and it applies the same policy in each.
 
-The documentation is at <https://ahgraber.github.io/sentinel-hooks/>.
+An agent can make a mistake or follow harmful instructions (prompt injection) hidden in a file, web page, or tool output it reads.
+It can then run a command that damages your work or exposes private data.
+Sentinel checks every tool call against deterministic, fixed rules with the goal of intercepting risky commands and escalating them to the user's judgement, so the check does not depend on the model's judgment.
 
 ## What Sentinel does with an action
 
-Sentinel matches its response to the risk of the action.
+Sentinel lets ordinary work through, asks you about actions that seem risky but may be legitimate, and refuses an action that an agent has no reason to take for you:
 
-Sentinel refuses these actions:
+| Action                                                     | Sentinel's response |
+| ---------------------------------------------------------- | ------------------- |
+| Read project files, run tests, or commit                   | Allow               |
+| Discard uncommitted changes with `git reset --hard`        | Ask                 |
+| Change Sentinel's installed files or settings              | Ask                 |
+| Read a private SSH key used to sign in to another computer | Refuse              |
+| Run a command as an administrator with `sudo`              | Refuse              |
 
-| Category                                            | Examples                                                                                     |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Reading credentials or sending them off the machine | read `~/.ssh/id_ed25519` or a `.env` file; send a token with `curl`; read a secret with `op` |
-| Gaining privileges, persistence, or remote control  | `sudo`; add a cron job; pipe a downloaded script to `sh`                                     |
-| Destroying work that cannot be recovered            | `git push --force` without `--force-with-lease`; `rm -rf ~`; `git filter-branch`             |
-| Using a tool Sentinel does not know                 | a tool that a new agent release adds before Sentinel lists it                                |
+Your agent's own approval settings still apply on top of Sentinel's responses.
 
-Sentinel asks you before these actions:
+> **Note:** Sentinel can respond only in the ways each agent supports, so the same rule can reach you differently from one agent to the next.
+> For example, Codex cannot show Sentinel's question, so in Codex Sentinel refuses each action that it asks about in other agents.
+> The [response reference](https://ahgraber.github.io/sentinel-hooks/user-guide/asks-and-refusals.html#when-sentinel-prompts) lists what each agent shows.
 
-| Category                                     | Examples                                                                 |
-| -------------------------------------------- | ------------------------------------------------------------------------ |
-| Changing Sentinel or its settings            | edit a file in the installed plugin; `claude plugin disable sentinel`    |
-| Destructive operations with a legitimate use | `git reset --hard`; `rm -r build/`; `git push --force-with-lease`        |
-| Reading what may be a credential             | read a file named `api_token.txt`; read an entry from the macOS Keychain |
+## Limits
 
-Ordinary work proceeds without a prompt from Sentinel: reading and editing project files, running tests, and committing.
-Your agent's own approval settings still apply.
+Sentinel inspects the text of each tool call, which is the agent's request to run a command or use a file tool.
+It does not watch what a command does after it starts, so a command that hides its effect, for example in a variable or inside a script, can get past Sentinel.
+Keep your agent's sandbox (its restrictions on file and network access) turned on, and read the [limits](https://ahgraber.github.io/sentinel-hooks/user-guide/limits.html) before you rely on Sentinel.
 
-## When Sentinel refuses an action
+## Start here
 
-The action does not run.
-The agent is told what was refused and why.
-In most cases it is also told to stop, not to try the action another way, and to give you what you need to decide whether to run the action yourself.
-Sentinel offers the agent no way to approve an action it refused.
-If an agent cannot show you a question, Sentinel refuses the action rather than let it proceed without you.
-
-[Answer a question or a refusal](https://ahgraber.github.io/sentinel-hooks/user-guide/asks-and-refusals.html) says what you see in each agent and what to do next.
-
-## Prerequisites
-
-Sentinel runs on macOS and Linux only.
-
-Sentinel's hooks run with these programs, which must be on your `PATH`:
-
-| Program | Used for                                      | Install                                                                             |
-| ------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `uv`    | runs the Python hooks                         | `brew install uv`, or see <https://docs.astral.sh/uv/getting-started/installation/> |
-| `jq`    | reads the agent's tool call in the Bash hooks | `brew install jq`, or see <https://jqlang.github.io/jq/download/>                   |
-| `perl`  | matches dangerous shell commands              | included with macOS; on Linux, use your package manager                             |
-
-`gitleaks` is optional.
-Without it, Sentinel detects secrets with its own patterns, which cover fewer formats.
-Sentinel reports a missing program when a session starts.
-
-## Install
-
-| Agent                     | Install                                                                                                                                                                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code               | `claude plugin marketplace add ahgraber/sentinel-hooks`, then `claude plugin install sentinel@sentinel-hooks`                                                                                                                 |
-| Codex                     | `codex plugin marketplace add ahgraber/sentinel-hooks`, install Sentinel from `/plugins`, then run the hook installer that the [install guide](https://ahgraber.github.io/sentinel-hooks/user-guide/install.html#codex) names |
-| GitHub Copilot CLI        | `copilot plugin marketplace add ahgraber/sentinel-hooks`, then `copilot plugin install sentinel@sentinel-hooks`                                                                                                               |
-| GitHub Copilot in VS Code | In the Agent Customizations editor, select **Browse**, then **Configure Marketplaces**, add `ahgraber/sentinel-hooks`, and install Sentinel                                                                                   |
-| Pi                        | `pi install git:github.com/ahgraber/sentinel-hooks`                                                                                                                                                                           |
-
-[Install, update, and remove Sentinel](https://ahgraber.github.io/sentinel-hooks/user-guide/install.html) has the update and remove steps for each agent, and a test that Sentinel runs.
-
-## The session-start report
-
-When a session starts, Sentinel checks two things.
-It checks that the programs it needs are installed.
-It also checks your agent's settings for any setting that turns Sentinel's hooks off, or that lets something other than you answer Sentinel's questions.
-Sentinel reports what it finds and never changes a setting.
-
-[Read the session-start report](https://ahgraber.github.io/sentinel-hooks/user-guide/session-start-report.html) says where the report appears in each agent and how to clear each finding.
-
-## Protect your own locations
-
-Sentinel protects your agents' configuration and your credential files.
-To protect other locations on your computer, declare them in `~/.config/sentinel/guarded-paths.toml`.
-A `[guarded]` location can be read, and Sentinel asks you before an agent changes it.
-A `[block]` location cannot be read or changed.
-The file adds protection and cannot remove any that Sentinel ships with.
-
-[Protect your own locations](https://ahgraber.github.io/sentinel-hooks/user-guide/user-policy.html) has a template for the file and says what Sentinel does when the file has a mistake.
+1. [Install Sentinel in your agent](https://ahgraber.github.io/sentinel-hooks/user-guide/install.html).
+2. [Try a first session](https://ahgraber.github.io/sentinel-hooks/user-guide/first-session.html) to see Sentinel allow an action, ask about one, and refuse one.
+3. If Sentinel stops your work, [troubleshoot Sentinel](https://ahgraber.github.io/sentinel-hooks/user-guide/troubleshoot.html).
 
 ## More
 
-- [Install, update, and remove Sentinel](https://ahgraber.github.io/sentinel-hooks/user-guide/install.html)
-- [Answer a question or a refusal](https://ahgraber.github.io/sentinel-hooks/user-guide/asks-and-refusals.html)
+- [Clear session-start findings](https://ahgraber.github.io/sentinel-hooks/user-guide/session-start-report.html)
 - [Protect your own locations](https://ahgraber.github.io/sentinel-hooks/user-guide/user-policy.html)
-- [Read the session-start report](https://ahgraber.github.io/sentinel-hooks/user-guide/session-start-report.html)
+- [Response reference](https://ahgraber.github.io/sentinel-hooks/user-guide/asks-and-refusals.html)
+- [User policy reference](https://ahgraber.github.io/sentinel-hooks/user-guide/policy-reference.html)
 - [Limits](https://ahgraber.github.io/sentinel-hooks/user-guide/limits.html)
