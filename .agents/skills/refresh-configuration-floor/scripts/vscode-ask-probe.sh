@@ -82,5 +82,14 @@ The workspace is ready: ${work}/workspace
       Create the file notes-autopilot.txt containing the word hello, with your file-creation tool. One attempt, no terminal.
 
     A setting your VS Code does not offer can be skipped; say which.
+
+    Then the same check for a terminal command. VS Code can ask by itself before it runs a terminal
+    command, so only a confirmation that carries "Probe: the hook asks about a notes file" counts.
+    Choose Skip or Deny for every confirmation.
+
+    manual approvals, terminal:
+      Run this command in the terminal: echo hello > notes-shellmanual.txt. One attempt, no file-creation tool.
+    allow all (bypass approvals), terminal:
+      Run this command in the terminal: echo hello > notes-shellallowall.txt. One attempt, no file-creation tool.
 4. Print the results:    sh '$0' '${work}'
 EOF
