@@ -1,49 +1,54 @@
 ---
-title: Read the session-start report
+title: Clear session-start findings
 ---
 
-When a session starts, Sentinel checks that it can run and that your agent's settings let it run.
-It reports each problem it finds as one line that starts with `Warning:` or `Error:`.
-When it finds no problem, it reports nothing.
-Sentinel never changes a setting: you clear each finding yourself.
+When a session starts, Sentinel checks that the programs it needs are installed and that your agent's settings let its hooks run.
+It reports each problem as one line that starts with `Warning:` or `Error:`, and the sections below give the repair for each finding.
+
+A session with no report has two possible causes: Sentinel found no problem, or its hooks did not run.
+The [first-session exercise](first-session.qmd) tells the two apart.
 
 ## Where the report appears
 
-The agent may display the report when the session starts, as a message from the hook or as a notification.
-Note that some agents may not run the check on session start (Codex runs it when you send the first prompt).
-If an agent shows only part of the report, read the full text in the agent's hook log.
-In VS Code, the hook log is the **GitHub Copilot Chat Hooks** output channel.
+Each agent shows hook output in a different place, and some hide part of it.
+Sentinel's maintainers checked these agent versions:
 
-GitHub Copilot CLI does not show the report to you or to the agent.
-To check a Copilot CLI setup, start a session in another agent on the same computer.
-That session reports the Copilot CLI settings too, because Sentinel checks the settings of every supported agent it finds.
+| Agent | Where to look |
+| --- | --- |
+| Claude Code 2.1.330 | The session-start message shows ordinary warnings. An error exit also shows the hook's text and a hook failure. |
+| Codex 0.171.0 | Send the first prompt. Ordinary warnings appear through the session message. An error exit shows only `Hook failed`, without the report text. Hooks must be trusted in `/hooks`. |
+| Copilot CLI 1.0.117 | Ordinary warnings are hidden from you and the agent. An error exit shows its text on screen and as `session.warning` in the session log. |
+| GitHub Copilot in VS Code 1.145.2 | Hook output is in the **GitHub Copilot Chat Hooks** output channel, not directly in chat. Sentinel also gives the report to the model and asks it to relay the warnings. |
+| Pi | The extension displays a report's `systemMessage`. With no user interface, its reports go to standard error. |
+
+If an agent shows only part of the report, read the full text in the agent's hook log.
+Because Copilot CLI hides warnings, use another supported agent with Sentinel installed on the same computer to see them: Sentinel checks the settings of every supported agent it finds, so a session there reports Copilot CLI's settings too.
 
 ## Findings and how to clear them
 
 ### A program is missing
 
 `Error: required tool uv is not installed or not in PATH.` means a hook cannot run.
-The same message appears for `jq` and `perl`.
-Install the program and start a new session.
-The [prerequisites](../index.qmd#prerequisites) table says how.
+An equivalent message will be displayed if you're missing `jq` and/or `perl`.
+Install the program as the [prerequisites](install.qmd#prerequisites) table describes, then start a new session.
 
-`Warning: optional tool gitleaks is not installed` means Sentinel detects secrets with its own patterns, which cover fewer formats.
+`Warning: optional tool gitleaks is not installed` means Sentinel detects credentials with its own patterns, which cover fewer formats.
 Install `gitleaks` to detect more formats, or leave the warning.
 
 ### Claude Code runs commands in a shell other than bash
 
-`Warning: CLAUDE_CODE_SHELL is unset.` or a value other than a bash means Claude Code can run commands in a shell whose syntax Sentinel does not read.
+`Warning: CLAUDE_CODE_SHELL is unset.`, or a warning that the variable names a shell other than bash, means Claude Code can run commands in a shell whose syntax Sentinel does not read.
 Set `CLAUDE_CODE_SHELL` to the path of a bash, for example `/bin/bash`, in the environment Claude Code starts from.
 
 ### A setting turns Sentinel off
 
-A finding of this form names the setting, the file that sets it, and what it does:
+The finding names the setting, the file that sets it, and what the setting does:
 
 ```text
 Warning: Claude Code: `disableAllHooks` is true in ~/.claude/settings.json, which turns off every hook, Sentinel's included.
 ```
 
-Change or remove the setting in the file the finding names, then start a new session.
+Change or remove the setting in the file the finding names, as the table shows, then start a new session.
 
 | Agent                     | Setting                                                         | To clear it                                              |
 | ------------------------- | --------------------------------------------------------------- | -------------------------------------------------------- |
@@ -61,8 +66,7 @@ Change or remove the setting in the file the finding names, then start a new ses
 | Claude Code, Copilot CLI, or GitHub Copilot in VS Code | `allowManagedHooksOnly` is `true` in a managed settings file | ask your administrator to remove it, or to force-enable Sentinel in managed `enabledPlugins` |
 | Pi                        | the `packages` entry for Sentinel leaves its extension unloaded | run `pi config` and enable the extension                 |
 
-A finding about a managed settings file names a setting your organization controls.
-Ask your administrator to change it.
+A managed settings file holds settings that your organization controls, so only your administrator can change it.
 
 ### A model can answer Sentinel's questions
 
@@ -70,8 +74,8 @@ Ask your administrator to change it.
 Warning: Copilot CLI: `defaultPermissionMode` is unset, and Copilot CLI can then choose a value that lets a model answer a question a hook put to the user.
 ```
 
-In assisted mode, a model answers Copilot CLI's permission prompts, including the questions Sentinel asks you.
-The same finding appears when `defaultPermissionMode` is `"assisted"`.
+In assisted mode, a model answers Copilot CLI's permission prompts, including the questions Sentinel means for you.
+Sentinel reports the same finding when `defaultPermissionMode` is `"assisted"`.
 To clear it, set `defaultPermissionMode` to `"manual"` in `~/.copilot/settings.json`.
 
 ### Sentinel cannot read a settings file
@@ -80,8 +84,8 @@ To clear it, set `defaultPermissionMode` to `"manual"` in `~/.copilot/settings.j
 Warning: Codex: ~/.codex/config.toml could not be read as toml, so its settings are unchecked.
 ```
 
-Sentinel did not check the settings in that file.
-Correct the file's syntax.
+The warning indicates that Sentinel could not parse the file, so could not validate or follow any of the settings in it.
+Correct the file's syntax, then start a new session and check that the finding is gone.
 
 ### Your policy file does not load
 
@@ -89,16 +93,20 @@ Correct the file's syntax.
 Error: the user policy /Users/you/.config/sentinel/guarded-paths.toml could not be loaded: a user policy may hold only `guarded` and `block`; it holds blocked. Its declarations are not in force. Mutating calls will ask for approval until it is repaired, or be refused where the agent cannot prompt.
 ```
 
-Sentinel read the policy file you wrote and could not use it.
-The finding names the file and the reason.
-Until you correct the file, the locations it declares are not protected, except those in a `block` table that is valid by itself.
-Sentinel still applies its own policy, and it asks you before each action that changes a file, or refuses the action where the agent cannot ask.
-Correct the file in your own editor, then start a new session.
+The error indicates that Sentinel found the policy file you wrote but could not use it.
+The message describes the problematic file and the reason.
+The [invalid-file rules](policy-reference.qmd#invalid-files) list which protections stay in force until you repair it.
+Correct the file in your own editor, start a new session, check that the finding is gone, and then retry the action you wanted.
 
 ### Sentinel's own files are damaged
 
-A finding that names a file inside the Sentinel install means that file is missing or damaged.
-Install Sentinel again.
+A finding that names a file inside the Sentinel install means that the file is missing or damaged, and the repair is to install Sentinel again.
+Until you do, the damage has these effects:
 
-- `Error: guarded-paths.toml could not be loaded`: until you repair it, Sentinel asks you before each action that changes a file, or refuses the action where the agent cannot ask.
+- `Error: guarded-paths.toml could not be loaded`: Sentinel asks you before each action that changes a file, or refuses the action where the agent cannot ask.
 - `Warning: configuration-floor.toml could not be read`: Sentinel checked none of your agent settings.
+
+## Check the repair
+
+Start a new session and repeat the [first-session exercise](first-session.qmd).
+A finding that no longer appears does not by itself show that the hooks loaded.

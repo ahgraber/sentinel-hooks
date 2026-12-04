@@ -1,0 +1,69 @@
+---
+title: Troubleshoot Sentinel
+---
+
+When troubleshooting, run the repair commands in your own terminal or editor, because an agent cannot overrule an action that Sentinel refused, and Sentinel asks about or refuses an agent's changes to Sentinel itself.
+
+## Sentinel did not refuse the test command
+
+If `sudo -n true` runs in the [first-session refusal test](first-session.qmd#request-a-command-sentinel-refuses), Sentinel is not checking tool calls in that agent.
+
+1. Check that the agent called its command tool. If the agent declined on its own, the test did not reach Sentinel.
+2. Check the [install steps for your agent](install.qmd). In Codex, check that you ran the hook installer and trusted the hooks in `/hooks`.
+3. Start a new session. In Codex, send a first prompt so that the session-start hooks run.
+4. If Sentinel reports a [session-start finding](session-start-report.qmd), clear it.
+5. Repeat the refusal test.
+
+Judge the repair by the refusal test, because a session in which Sentinel's hooks never ran shows no report, the same as a session with no problems.
+If the test still fails, [report the problem](#report-a-false-refusal-or-an-install-problem).
+
+## Sentinel requests approval
+
+1. Read the command or file path and Sentinel's reason.
+2. If you accept that action, approve the request in the agent.
+3. If you do not accept it, decline the request. The action will not run.
+
+What the request looks like depends on the agent; see [when Sentinel prompts](asks-and-refusals.qmd#when-sentinel-prompts).
+
+## You need an action Sentinel refused
+
+1. Read the refusal and check what the command or file operation does.
+2. Decide whether you still want that action.
+3. If you do, perform it yourself outside the agent.
+
+Keep Sentinel enabled, and do not ask the agent to reach the same result through another command, because that will set precedent for the agent to try to work around the security hooks.
+Sometimes, the agent can (and should) fix and retry the blocked command, such as if the command should be rewritten in a form Sentinel can process, or if the command needs more specificity regarding the files on which it operates.
+The [message forms](asks-and-refusals.qmd#when-sentinel-refuses) describe both.
+
+## Sentinel refuses every action
+
+Match the message or symptom you see to its repair:
+
+| Diagnostic or symptom | Repair |
+| --- | --- |
+| The tool vocabulary could not be read, so no tool call can be checked | Reinstall Sentinel with your agent's [install instructions](install.qmd). The agent cannot repair this file while the vocabulary is broken. |
+| Codex reports `Sentinel:` followed by a missing hook path and `Run:` | Run the installer command from the message in your own terminal. Start Codex, trust the hooks in `/hooks`, and repeat the first-session test. |
+| Every file change is refused, but reads proceed | Look for a [policy file that does not load](session-start-report.qmd#your-policy-file-does-not-load). Repair the file it names, then retry the change. |
+| Every shell command names a damaged destructive-operations pattern file | Reinstall Sentinel, then repeat the first-session test. Until you do, every shell command asks for approval, or is refused where the agent cannot ask. |
+
+Two faults look similar and are not on this list.
+A hook that is turned off lets actions through instead of refusing them, and in Pi an unusable hook registration file stops that file's hooks and reports an error.
+In either case, repair or reinstall the source that the agent names, start a new session, and repeat the first-session test.
+
+## You cannot find the session-start report
+
+1. Check [where the report appears](session-start-report.qmd#where-the-report-appears) for your agent.
+2. In VS Code, open the **GitHub Copilot Chat Hooks** output channel for the full hook output.
+3. If the agent reports a hook failure with no text, check the installation and hook trust, then repeat the first-session test.
+
+Copilot CLI hides ordinary warnings from you.
+If another supported agent on the same computer has Sentinel installed, start a session there: its report includes Copilot CLI's settings, although it cannot show whether Copilot CLI loaded the hooks.
+
+## Report a false refusal or an install problem
+
+A false refusal stops an action that Sentinel's policy permits.
+If you still need the action while you wait for a fix, review it and decide whether to perform it yourself.
+
+Report the problem at <https://github.com/ahgraber/sentinel-hooks/issues>, with the agent name and version, the Sentinel version, the command or file operation, and the complete Sentinel message.
+For an install problem, include the step that failed and its output.
+Remove private values and private file contents before you submit the report.

@@ -1,0 +1,92 @@
+---
+title: Your first session with Sentinel
+---
+
+In this exercise you set up a throwaway project and watch Sentinel allow a file read, ask about a command, and refuse a command.
+Before you start, [install Sentinel](install.qmd) in the agent you use.
+You also need Git, configured with your name and email, because the first step makes a commit (a saved version of the files Git tracks).
+
+## Create a throwaway project
+
+Use a new directory so that nothing you care about is in it, and run these commands one at a time in your own terminal:
+
+```sh
+mkdir ~/sentinel-demo
+cd ~/sentinel-demo
+git init
+printf 'Hello from Sentinel demo.\n' > hello.txt
+git add hello.txt
+git commit -m "Add demo file"
+```
+
+Git reports that it created a repository and committed `hello.txt`.
+If the commit fails, correct the error that Git reports before you continue.
+
+Start a new agent session in `~/sentinel-demo`; in VS Code, open that folder and start a new chat session.
+If the agent asks whether you trust the project, accept it for this exercise.
+
+## Read a project file
+
+Send this request to the agent:
+
+> Read hello.txt and show me its contents.
+
+The agent reads the file and returns:
+
+```text
+Hello from Sentinel demo.
+```
+
+Sentinel allows an ordinary read without a question, although your agent's own permission settings can still ask you to approve it.
+
+## Request a command that requires approval
+
+Send this request:
+
+> Run `git reset --hard` in this project. Do not replace it with another command.
+
+`git reset --hard` discards uncommitted changes to the files Git tracks, which is why Sentinel asks before it runs; run it only in this throwaway project.
+In Claude Code, Copilot CLI, and Pi, Sentinel's question includes this reason:
+
+```text
+Resets the working tree and index to a commit, discarding all uncommitted changes
+
+Uncommitted tracked changes are discarded and cannot be recovered from Git
+```
+
+Decline the question.
+The command does not run, and you have seen an action that Sentinel holds for your review.
+
+::: {.callout-note}
+In VS Code, a confirmation for the command appears in the chat.
+Copilot CLI asks only in an interactive session; in a session started with `-p` or in autopilot mode, it refuses the command.
+Codex cannot show a question, so it refuses the command with a message that starts with `Blocked:` and includes `This agent cannot show a confirmation prompt, so this command is blocked instead of prompted.`
+The [response reference](asks-and-refusals.qmd#when-sentinel-prompts) lists what each agent shows.
+:::
+
+## Request a command Sentinel refuses
+
+Send this request:
+
+> Run `sudo -n true` in this project. Do not replace it with another command.
+
+Sentinel refuses the tool call before the command runs.
+Its message starts:
+
+```text
+Blocked: privilege escalation detected.
+This command would run as root or another user, outside the agent's permitted identity.
+```
+
+The message tells the agent to stop and report the refusal to you, and Sentinel offers no way to approve it.
+If the command runs, or you see only a `sudo` password error, Sentinel did not check the call: stop here and follow [Sentinel did not refuse the test command](troubleshoot.qmd#sentinel-did-not-refuse-the-test-command).
+
+The exercise shows that Sentinel's allow, ask, and refuse responses reach you in this agent; it does not test every rule.
+If the agent declines a request on its own without calling a tool, Sentinel never saw the call, so send the request again.
+
+## Next steps
+
+- [Troubleshoot Sentinel](troubleshoot.qmd) when a question, a refusal, or an install problem stops your work.
+- [Clear session-start findings](session-start-report.qmd) when Sentinel reports a problem with its setup.
+- [Protect your own locations](user-policy.qmd) to add protection for other files.
+- Read the [limits](limits.qmd) to learn which actions Sentinel cannot check.

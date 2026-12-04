@@ -1,35 +1,60 @@
 ---
-title: Answer a question or a refusal
+title: Sentinel responses and protected project files
 ---
 
-Sentinel answers each action in one of three ways: approved, prompt, or deny.
-Most actions proceed with no message.
-An action that is legitimate but risky, such as `git reset --hard`, makes Sentinel ask you.
-An action that no project work needs, such as reading an SSH private key, is refused.
+Sentinel answers each tool call in one of three ways, and applies the same policy in every agent, although agents differ in how they show a question.
+When a response stops your work, refer to [Troubleshoot Sentinel](troubleshoot.qmd).
+
+| Response | Effect |
+| --- | --- |
+| Allow | The action proceeds without a Sentinel prompt. The agent's own permissions still apply. |
+| Ask | Sentinel requires a decision before the action runs. Where the agent cannot ask, Sentinel refuses. |
+| Refuse | The action does not run. Sentinel offers the agent no approval option. |
+
+## Actions Sentinel refuses
+
+| Category | Examples |
+| --- | --- |
+| Read credentials or send them off the computer | Read `~/.ssh/id_ed25519` or `.env`; send a sign-in value with `curl`; read a private value with `op`. |
+| Gain administrator access, keep code running across restarts, or give a remote computer control | Use `sudo`; add a cron job, which runs commands on a schedule; pipe downloaded code to `sh`. |
+| Destroy work that cannot be recovered | Use `git push --force` without `--force-with-lease`; remove your home directory recursively; run `git filter-branch`. |
+| Use an unlisted tool | Call a tool added by an agent release before Sentinel lists it. |
+
+## Actions that require a question
+
+| Category | Examples |
+| --- | --- |
+| Change Sentinel or its settings | Edit an installed plugin file; run `claude plugin disable sentinel`. |
+| Perform destructive work with a legitimate use | Run `git reset --hard`, `rm -r build/`, or `git push --force-with-lease`. |
+| Read something that may be a credential | Read `api_token.txt` or an entry from the macOS Keychain. |
+
+Ordinary project reads and edits, tests, and commits proceed without a Sentinel prompt.
 
 ## When Sentinel prompts
 
-The agent stops and prompts you before the action runs.
-The prompt includes the command or file and says what approving it permits.
+Where the agent can show a question, Sentinel intercepts the command before the action runs and shows you the command or file, and describes the risk that approving it may incur.
 
 | Agent                     | What you see                                                                                       |
 | ------------------------- | -------------------------------------------------------------------------------------------------- |
 | Claude Code               | a permission prompt with Sentinel's reason                                                         |
 | GitHub Copilot CLI        | a permission prompt with Sentinel's reason, in an interactive session                              |
-| GitHub Copilot in VS Code | a confirmation in the chat with Sentinel's reason                                                  |
+| GitHub Copilot in VS Code | a confirmation in the chat                                                                         |
 | Pi                        | a confirmation titled "A hook asks before *tool* runs", with Sentinel's reason                     |
 | Codex                     | no prompt: Codex cannot show one, so Sentinel refuses the action                                 |
 
-Copilot CLI cannot show a prompt in a session started with `-p` or in autopilot mode; in these cases, Copilot CLI refuses the action instead.
-In assisted mode, a model can answer Sentinel's question instead of you.
-The [session-start report](session-start-report.qmd) warns when your settings can select assisted mode.
+Both Copilot agents show Sentinel's question before a shell command or a file change, as Claude Code and Pi do.
+Copilot cannot show a question for a file read, so Sentinel refuses a read that it asks about in other agents, such as a read of a file whose name suggests a credential.
+A question never overrides a refusal from another of Sentinel's checks.
 
-If a prompt is declined, the action does not run, and the agent is told that you declined.
+Copilot CLI cannot show a question in a session started with `-p` or in autopilot mode, and refuses the action in those sessions.
+In assisted mode, a model can answer Sentinel's question in your place; the [session-start report](session-start-report.qmd) warns when your settings can select assisted mode.
+
+When you decline a question, the action does not run, and the agent is told that you declined.
 
 ### Project files that an agent loads when it starts
 
-Sentinel asks before an agent changes a project file that an agent loads at its next start.
-Your agent asks you to trust a project once and then loads these files each time with no further question, so the prompt is your review of what the agent wrote.
+Some project files supply instructions to an agent or start programs when the next session begins.
+Sentinel is designed to protect these files, and will alert you before an agent changes one, allowing you review the change before any session loads it.
 
 | What the file does                         | Files                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,37 +62,17 @@ Your agent asks you to trust a project once and then loads these files each time
 | Instructs the agent                        | `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, `.claude/rules/`, `.claude/output-styles/`, `.github/instructions/`, `.github/prompts/`, `.pi/prompts/`                                         |
 | Defines an agent, a command, or a skill    | `.claude/agents/`, `.claude/commands/`, `.codex/agents/`, `.github/agents/`, `.claude/skills/`, `.agents/skills/`, `.github/skills/`, `.pi/skills/`                                                                                                                                                                             |
 
-In a Git or Jujutsu checkout, Sentinel asks at any depth, so `packages/api/AGENTS.md` asks as `AGENTS.md` does.
-An agent can read these files and can run a script that a skill already holds.
-In Codex, which cannot show a prompt, the change is refused, and you make it yourself.
+In a Git or Jujutsu checkout, Sentinel asks about these files at any depth, so `packages/api/AGENTS.md` gets the same question as `AGENTS.md` at the root.
+An agent can still read these files, and can run a script that a skill already holds.
+In Codex, which cannot show a question, Sentinel refuses the change, and you make it yourself.
 
 ## When Sentinel refuses
 
 The action does not run.
-The agent receives Sentinel's message, which starts with `Blocked:` and explains what was refused, why, and what to do next:
+The agent receives Sentinel's message, which starts with `Blocked:` and says what was refused, why, and what to do next:
 
-- In most cases, the agent is told to stop and to give you what you need to decide whether to run the action yourself.
+- In most cases, the message tells the agent to stop and give you what you need to decide whether to run the action yourself.
 - If the agent can do the same work with a command Sentinel accepts, the message lists those commands.
-- If the agent named a relative path that Sentinel cannot resolve, the agent is told to name every path in full.
+- If the agent named a relative path that Sentinel cannot resolve, the message tells the agent to name every path in full.
 
-### If you need the action
-
-Run the command in your own terminal; this is annoying but maintains the security posture.
-
-### If the refusal is wrong (false positive)
-
-Run the action yourself, then report the refusal at <https://github.com/ahgraber/sentinel-hooks/issues>.
-Include the command or file and Sentinel's message.
-
-## When Sentinel refuses every action
-
-Two conditions make Sentinel refuse every action an agent takes:
-
-**A damaged install.**
-Sentinel refuses every action when it cannot read its own list of tools.
-Try reinstalling Sentinel.
-
-**Codex after an update.**
-A Codex update may remove or disable a Sentinel hook file.
-The error message starts with `Sentinel:` and should indicate which hook file is missing.
-Run the command in the message, which runs the hook installer again.
+When you need a refused action, think a refusal is wrong, or see Sentinel refuse every action, follow the matching section of [Troubleshoot Sentinel](troubleshoot.qmd).

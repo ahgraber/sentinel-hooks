@@ -2,16 +2,45 @@
 title: Install, update, and remove Sentinel
 ---
 
-Install Sentinel in each agent you use; each agent manages its own copy.
+Sentinel is a set of hooks: checks that an agent runs before each tool call.
+Each agent loads hooks only from its own installed plugins and settings, so Sentinel protects only the agents you install it in, and you must install it for each agent you use.
+Claude Code, Codex, and both Copilot agents install Sentinel as a plugin from this repository's marketplace (a catalog of plugins that the agent reads); Pi installs it as an extension from the repository's Git URL.
+After you install, follow [your first session](first-session.qmd) to check that Sentinel responds.
 
-Before you start, ensure `uv`, `jq`, and `perl` are available (see [prerequisites](../index.qmd#prerequisites)).
+::: {.callout-important}
+Run the commands on this page in your own terminal, not through an agent.
+Sentinel asks about or refuses an agent's changes to Sentinel's own install and settings, so an agent cannot complete these steps for you.
+Commands such as `/plugins` and `/hooks` are the exception: you type them inside the agent.
+:::
 
-Run these commands in your own terminal, not through an agent.
-Sentinel defends its own install and settings, so it asks you or refuses when an agent tries to change them.
+## Prerequisites
+
+Sentinel runs on macOS and Linux, and its hooks need three programs.
+To check for them, run these commands in your terminal:
+
+```sh
+command -v uv
+command -v jq
+command -v perl
+```
+
+Each command prints the path of the program when your shell can find it.
+If a command prints nothing, install that program and run the check again.
+
+| Program | Used for | Install |
+| --- | --- | --- |
+| `uv` | runs the Python hooks | `brew install uv`, or see <https://docs.astral.sh/uv/getting-started/installation/> |
+| `jq` | reads tool-call data in the Bash hooks | `brew install jq`, or see <https://jqlang.github.io/jq/download/> |
+| `perl` | matches dangerous shell commands | included with macOS; on Linux, use your package manager |
+
+`gitleaks` is optional.
+With it installed, Sentinel recognizes more formats of credentials (passwords, access keys, and other values used to sign in); without it, Sentinel uses its own patterns, which cover fewer formats.
 
 ## Claude Code
 
-To install, run:
+### Install in Claude Code
+
+Run:
 
 ```sh
 claude plugin marketplace add ahgraber/sentinel-hooks
@@ -20,17 +49,21 @@ claude plugin install sentinel@sentinel-hooks
 
 Then start a new session.
 
-To update, run `claude plugin update sentinel@sentinel-hooks`.
-You can also open `/plugin`, select the `sentinel-hooks` marketplace on the **Marketplaces** tab, and choose **Update marketplace**.
+### Update Claude Code's copy
 
-To remove, run `claude plugin uninstall sentinel@sentinel-hooks`.
+Run `claude plugin update sentinel@sentinel-hooks`.
+You can also open `/plugin` in Claude Code, select the `sentinel-hooks` marketplace on the **Marketplaces** tab, and choose **Update marketplace**.
+
+### Remove from Claude Code
+
+Run `claude plugin uninstall sentinel@sentinel-hooks`.
 
 ## Codex
 
-Codex does not run hooks from plugins in the standard plugin format, which Sentinel uses ([openai/codex#47925](https://github.com/openai/codex/issues/47925)).
-A second step therefore writes Sentinel's hooks into your Codex hook file.
+Codex installs plugins in the standard plugin format, which Sentinel uses, but does not run the hooks they contain ([openai/codex#47925](https://github.com/openai/codex/issues/47925)).
+An extra step writes Sentinel's hooks into your Codex hook file, and you repeat that step after each update.
 
-To install:
+### Install in Codex
 
 1. Add the marketplace:
 
@@ -46,16 +79,15 @@ To install:
     ~/.codex/plugins/cache/sentinel-hooks/sentinel/*/harnesses/codex/install-hooks.py
     ```
 
-    If you set `CODEX_HOME`, replace `~/.codex` with its value.
+    If you set the `CODEX_HOME` environment variable, replace `~/.codex` with its value.
     The installer keeps the other hooks in your hook file.
 
 4. Start Codex, open `/hooks`, and trust Sentinel's hooks.
 
-The hook file names the installed copy of Sentinel by its version.
-After each update, you must run the hook installer again.
-Until you do, Sentinel refuses every action and prints the installer command.
+The hook file names the installed copy of Sentinel by its version, so you must run the hook installer again after each update.
+If an update removes the copy that the hook file names, the hooks refuse every tool call and print the installer command to run.
 
-To update:
+### Update Codex's copy
 
 1. Update the marketplace:
 
@@ -67,8 +99,10 @@ To update:
 
 3. Start Codex, open `/hooks`, and trust Sentinel's hooks.
 
-To remove, remove the hooks first.
-If you remove the plugin first, the hook entries name a missing copy, and Sentinel refuses every action until you delete the entries from your hook file.
+### Remove from Codex
+
+Remove the hooks before you remove the plugin.
+If you remove the plugin first, the hook file names a copy that no longer exists, and Sentinel refuses every action until you delete its entries from the hook file.
 
 1. Remove Sentinel's hooks from your hook file. The installer keeps every other hook.
 
@@ -86,7 +120,9 @@ If you remove the plugin first, the hook entries name a missing copy, and Sentin
 
 ## GitHub Copilot CLI
 
-To install, run:
+### Install in Copilot CLI
+
+Run:
 
 ```sh
 copilot plugin marketplace add ahgraber/sentinel-hooks
@@ -95,13 +131,17 @@ copilot plugin install sentinel@sentinel-hooks
 
 Then start a new session.
 
-To update, run `copilot plugin update sentinel`.
+### Update Copilot CLI's copy
 
-To remove, run `copilot plugin uninstall sentinel`.
+Run `copilot plugin update sentinel`.
+
+### Remove from Copilot CLI
+
+Run `copilot plugin uninstall sentinel`.
 
 ## GitHub Copilot in VS Code
 
-To install:
+### Install in VS Code
 
 1. Open the Agent Customizations editor and select **Browse**.
 2. Open the source menu and select **Configure Marketplaces**.
@@ -110,33 +150,34 @@ To install:
 
 Then start a new chat session.
 
-To update, open the Agent Customizations editor, select **Configure Marketplaces**, select `sentinel-hooks`, and choose **Refresh Marketplace**.
+### Update VS Code's copy
 
-To remove, select **Plugins** in the Agent Customizations editor, open Sentinel's details, and select **Uninstall**.
+Open the Agent Customizations editor, select **Configure Marketplaces**, select `sentinel-hooks`, and choose **Refresh Marketplace**.
+
+### Remove from VS Code
+
+Select **Plugins** in the Agent Customizations editor, open Sentinel's details, and select **Uninstall**.
 
 ## Pi
 
-To install, run:
+### Install in Pi
+
+Run:
 
 ```sh
 pi install git:github.com/ahgraber/sentinel-hooks
 ```
 
-Pi installs the whole repository and loads Sentinel as an extension.
-Run `pi list` to see the package.
+Pi installs the whole repository and loads Sentinel from it as an extension; `pi list` shows the installed package.
 
-To update, run `pi update git:github.com/ahgraber/sentinel-hooks`.
+### Update Pi's copy
 
-To remove, run `pi remove git:github.com/ahgraber/sentinel-hooks`.
+Run `pi update git:github.com/ahgraber/sentinel-hooks`.
+
+### Remove from Pi
+
+Run `pi remove git:github.com/ahgraber/sentinel-hooks`.
 
 ## Confirm that Sentinel runs
 
-In a new session, ask the agent to run this command:
-
-```sh
-sudo -n true
-```
-
-Sentinel refuses it, and the agent shows the message `Blocked: privilege escalation detected.`
-If the command runs, or fails only because `sudo` needs a password, Sentinel is not running in that agent.
-Read the [session-start report](session-start-report.qmd) to find the cause.
+Follow [your first session with Sentinel](first-session.qmd) to see Sentinel allow an action, ask about one, and refuse one.

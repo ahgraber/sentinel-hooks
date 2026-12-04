@@ -18,10 +18,21 @@ site_url: https://ahgraber.github.io/sentinel-hooks/
 
 # Guide pages in reading order; without this list they sort by file name.
 user_guide:
-  - section: "User Guide"
+  - section: "Start here"
     contents:
       - install.qmd
-      - asks-and-refusals.qmd
-      - user-policy.qmd
+      - first-session.qmd
+  - section: "Solve a problem"
+    contents:
+      - troubleshoot.qmd
       - session-start-report.qmd
+  - section: "Protect more locations"
+    contents:
+      - user-policy.qmd
+  - section: "Reference"
+    contents:
+      - asks-and-refusals.qmd
+      - policy-reference.qmd
+  - section: "Understand Sentinel"
+    contents:
       - limits.qmd
