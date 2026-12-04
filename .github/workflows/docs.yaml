@@ -1,11 +1,14 @@
 name: docs
 
 # Builds the documentation site with great-docs and publishes it to GitHub Pages.
-# Pages must be set to publish from GitHub Actions in the repository settings.
+# Pages must be set to publish from GitHub Actions in the repository settings, and the
+# `github-pages` environment must allow deployments from `plugin-v*` and `pi-v*` tags.
+# It publishes on release tags, not on pushes to main, so the site describes
+# a release that users install rather than unreleased work.
 
 on:
   push:
-    branches: [main]
+    tags: ["plugin-v*", "pi-v*"]
   workflow_dispatch:
 
 permissions: {}

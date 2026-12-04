@@ -157,6 +157,10 @@ This repository ships two components, and each has its own version, changelog, a
 - Cut a release only when the user asks, and confirm the version number first.
   Run `just release-plugin <version>` or `just release-pi <version>`.
   The recipe sets the version, promotes `[Unreleased]`, commits, and creates the annotated tag; the user pushes the commit and the tag.
+- The documentation site publishes when a release tag is pushed, not on a push to `main`, so the site describes a release that users install.
+  Change `README.md` and `user_guide/` in the same commit as the behavior they describe, so the guide at a tag matches the hooks at that tag.
+- A documentation change made after a tag reaches the site with the next release.
+  To publish sooner, the user runs the `docs` workflow by hand; that run builds `main`, including the guide for unreleased behavior.
 
 ## Sandbox Limitations
 
