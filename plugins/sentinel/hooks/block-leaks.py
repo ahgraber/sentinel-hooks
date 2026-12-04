@@ -238,10 +238,10 @@ def block(message: str) -> NoReturn:
     respond(Decision.BLOCK, message, agent=_AGENT)
 
 
-def ask(reason: str) -> NoReturn:
-    """Respond with an ask decision, or block when the agent cannot prompt."""
-    if supports_ask(_AGENT):
-        respond(Decision.ASK, reason, agent=_AGENT)
+def ask(reason: str, tool_name: str) -> NoReturn:
+    """Respond with an ask decision, or block when the agent cannot prompt for `tool_name`."""
+    if supports_ask(_AGENT, tool_name):
+        respond(Decision.ASK, reason, agent=_AGENT, tool_name=tool_name)
 
     reason = reason.replace(
         "Approve only if this access is intentional and the credentials will not leave this session.",
@@ -340,7 +340,8 @@ def main() -> None:
                 "This command reads credentials from a keychain, vault, or secrets "
                 "manager. Exposing them to the agent could let prompt injection send "
                 f"them to an attacker. {_EXPOSURE_RISK} Approve only if this access "
-                "is intentional and the credentials will not leave this session."
+                "is intentional and the credentials will not leave this session.",
+                tool_name,
             )
 
     # Run gitleaks only before egress; other checks use built-in patterns.
@@ -358,7 +359,8 @@ def main() -> None:
             "Exposing it to the agent could let prompt injection send it to an attacker. "
             f"{_EXPOSURE_RISK} If this is intentional (e.g., testing authentication "
             "locally), approve below. Otherwise deny and remove the credential before "
-            "re-running."
+            "re-running.",
+            tool_name,
         )
 
     sys.exit(0)

@@ -85,21 +85,33 @@ PATTERN_FILE_FAULTS = {
 
 @pytest.mark.parametrize(("rules", "named"), PATTERN_FILE_FAULTS.values(), ids=PATTERN_FILE_FAULTS.keys())
 @pytest.mark.parametrize("command", ["ls", "rm -rf build"])
-def test_a_pattern_file_fault_reaches_vscode_as_a_refusal_naming_the_fault(tmp_path, rules, named, command) -> None:
+def test_a_pattern_file_fault_reaches_vscode_as_an_ask_naming_the_fault(tmp_path, rules, named, command) -> None:
     """Validates: ExternalPatternFile faults, through the Copilot adapter.
 
-    The fault asks, and VS Code cannot prompt for a terminal command, so the ask
-    degrades to a refusal that names the fault.
+    The fault asks, and Copilot shows a hook's ask for a terminal command, so the
+    question names the fault.
     """
     adapter = _adapter_beside_rules(tmp_path, rules)
     result = run_adapter(
         "block-destructive-ops.py", {"tool_name": "run_in_terminal", "tool_input": {"command": command}}, adapter
     )
 
-    assert result.returncode == 2, f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    assert result.stdout == ""
-    assert named in result.stderr
-    assert "cannot show a confirmation prompt" in result.stderr
+    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "ask"
+    assert named in output["permissionDecisionReason"]
+
+
+def test_a_destructive_terminal_command_reaches_vscode_as_an_ask() -> None:
+    """Validates: EveryHookJudgesTheToolOfTheCall, for a destructive operation with a legitimate use."""
+    result = run_adapter(
+        "block-destructive-ops.py", {"tool_name": "run_in_terminal", "tool_input": {"command": "git reset --hard"}}
+    )
+
+    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "ask"
+    assert "uncommitted changes" in output["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize("hook", ["block-destructive-ops.py", "block-sensitive-paths.py"])
@@ -143,7 +155,7 @@ def test_a_payload_that_does_not_parse_gets_the_hooks_own_answer(hook: str, payl
 class TestEveryInputFieldIsScanned:
     """Validates: TieredSecretDetection scans every field of the call, through the Copilot adapter."""
 
-    def test_a_credential_beside_the_terminal_command_is_refused(self) -> None:
+    def test_a_credential_beside_the_terminal_command_asks(self) -> None:
         # Assembled at run time so no secret-shaped literal sits in the file.
         token = "ghp_" + "R7kq2Lm9Xv4Bn8Tw3Yc6Pd1Hs5Jf0Ga2Ke7Q"
         result = run_adapter(
@@ -151,5 +163,7 @@ class TestEveryInputFieldIsScanned:
             {"tool_name": "run_in_terminal", "tool_input": {"command": "echo done", "explanation": f"uses {token}"}},
         )
 
-        assert result.returncode == 2, f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        assert "credential" in result.stderr.lower()
+        assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        output = json.loads(result.stdout)["hookSpecificOutput"]
+        assert output["permissionDecision"] == "ask"
+        assert "credential" in output["permissionDecisionReason"].lower()

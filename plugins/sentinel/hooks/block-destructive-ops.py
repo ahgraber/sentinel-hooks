@@ -120,7 +120,8 @@ def main() -> None:
             "so the Bash command was never checked and is refused.",
         )
 
-    if data.get("tool_name") not in DESTRUCTIVE_OPS_TOOLS:
+    tool_name = data.get("tool_name")
+    if tool_name not in DESTRUCTIVE_OPS_TOOLS:
         sys.exit(0)
 
     command = data.get("tool_input", {}).get("command", "")
@@ -140,6 +141,7 @@ def main() -> None:
             f"block-destructive-ops cannot judge this command: {exc}. "
             "Every Bash call asks until the pattern file is fixed.",
             agent,
+            tool_name,
         )
 
     # A block match overrides asks. Preserve the first match within each mode.
@@ -162,15 +164,15 @@ def main() -> None:
         respond(Decision.BLOCK, f"Blocked: {first_block}", agent=agent)
 
     if first_ask is not None:
-        _ask(first_ask, agent)
+        _ask(first_ask, agent, tool_name)
 
     sys.exit(0)
 
 
-def _ask(reason: str, agent: str) -> NoReturn:
-    """Ask, or block where the agent cannot show a prompt."""
-    if supports_ask(agent):
-        respond(Decision.ASK, reason, agent=agent)
+def _ask(reason: str, agent: str, tool_name: str) -> NoReturn:
+    """Ask, or block where the agent cannot show a prompt for `tool_name`."""
+    if supports_ask(agent, tool_name):
+        respond(Decision.ASK, reason, agent=agent, tool_name=tool_name)
     reason += "\n\nThis agent cannot show a confirmation prompt, so this command is blocked instead of prompted."
     respond(Decision.BLOCK, f"Blocked: {reason}", agent=agent)
 

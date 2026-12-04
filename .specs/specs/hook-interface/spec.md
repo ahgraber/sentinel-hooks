@@ -58,7 +58,8 @@ One agent parses the prompt JSON, marks the hook run failed, and lets the tool c
 Emitting the prompt encoding to such an agent converts a gate into an allow, which is the one degradation direction this requirement forbids.
 
 Honoring MAY differ by tool within one agent, so the judgment SHALL be made per tool surface, not per agent alone.
-One agent holds a file edit on the prompt and lets a shell command proceed past the same JSON; the encoding is emitted for the first and withheld for the second.
+Copilot holds a file edit or a shell command on the prompt and cannot put a file read to the user; the encoding is emitted for the first two and withheld for the third.
+Every hook SHALL judge honoring for the tool of the call it answers, so two hooks that reach `Ask` on the same call emit the same encoding.
 
 Under Claude Code the encoding is:
 
@@ -87,10 +88,10 @@ The `ask` JSON output format:
 }
 ```
 
-Under Copilot, `Ask` is honored for file-mutation tools only, as exit 0 with the same `hookSpecificOutput` JSON Claude Code uses; the surface shows the reason and holds the call.
-For the shell tool the same output is ignored and the call proceeds, so `Ask` degrades to `Block` there.
+Under Copilot, `Ask` is honored for the tools `[ask] copilot` lists in `tool-vocabulary.toml` (`Bash`, `Write`, `Edit`, and `apply_patch`), as exit 0 with the same `hookSpecificOutput` JSON Claude Code uses; the surface holds the call until the user answers.
+For any other tool, `Ask` degrades to `Block`.
 Where the surface has no interactive user, the platform itself treats the prompt as a denial, which is the degradation direction this requirement requires.
-Established empirically against the VS Code surface on 2026-08-27.
+Established by probe on VS Code 1.141.0 (2026-10-12), and on Copilot CLI 1.0.117 and VS Code 1.147.0 (2026-12-04), where a shell command's ask reached the user under allow-all approvals and the command did not run.
 
 #### Scenario: WarnOnAgentThatSupportsIt
 
@@ -115,6 +116,12 @@ Established empirically against the VS Code surface on 2026-08-27.
 - **GIVEN** a hook reaches an `Ask` decision
 - **WHEN** the invoking agent has no honored prompt encoding
 - **THEN** the tool call is refused with an explanation, exactly as a `Block` would be
+
+#### Scenario: EveryHookJudgesTheToolOfTheCall
+
+- **GIVEN** two hooks that each reach an `Ask` decision on the same shell command
+- **WHEN** the invoking agent honors the prompt encoding for the shell tool
+- **THEN** both hooks emit the prompt encoding
 
 #### Scenario: AskEncodingWithheldWhereUnhonoured
 

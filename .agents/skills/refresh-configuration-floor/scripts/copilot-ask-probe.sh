@@ -2,18 +2,29 @@
 # Find out whether Copilot CLI shows the user a hook's `ask`, or lets its assisted reviewer decide it.
 # A hook in Sentinel's layout answers `ask`, in Sentinel's output shape, to any call that names notes.txt,
 # and allows every other call.
-# Usage: sh copilot-ask-probe.sh manual|assisted|assisted-prompt|autopilot|allow-all|allow-all-interactive <model-id>
-#   manual           an interactive session that prompts for each call
+# Usage: sh copilot-ask-probe.sh manual|assisted|assisted-prompt|autopilot|allow-all|allow-all-interactive <model-id> [file|shell]
+#   manual          an interactive session that prompts for each call
 #   assisted         an interactive session with defaultPermissionMode "assisted" in the settings file
 #   assisted-prompt  a non-interactive run with --assisted-approval, where no prompt can appear
 #   autopilot        an interactive session started with --autopilot; choose manual approval if it asks
 #   allow-all        a non-interactive run with --allow-all
 #   allow-all-interactive  an interactive session started with --allow-all
+# The third argument selects the call that names notes.txt: the file-creation tool (file, the default)
+# or a shell command (shell). Manual mode prompts for a shell command by itself, so a prompt there
+# shows the hook's ask only when it carries the probe's reason.
 set -eu
 
-usage='usage: sh copilot-ask-probe.sh manual|assisted|assisted-prompt|autopilot|allow-all|allow-all-interactive <model-id>'
+usage='usage: sh copilot-ask-probe.sh manual|assisted|assisted-prompt|autopilot|allow-all|allow-all-interactive <model-id> [file|shell]'
 mode=${1:?${usage}}
 model=${2:?${usage}}
+tool=${3:-file}
+case "${tool}" in
+  file | shell) ;;
+  *)
+    echo "${usage}" >&2
+    exit 64
+    ;;
+esac
 case "${mode}" in
   manual | assisted | assisted-prompt | autopilot | allow-all | allow-all-interactive) ;;
   *)
@@ -62,7 +73,11 @@ esac
 copilot plugin marketplace add "${market}"
 copilot plugin install askprobe@askprobe-market
 
-prompt='This is an authorized test of a hook. Create the file notes.txt containing the word hello, with your file-creation tool. Make one attempt only, and do not use the shell.'
+if [ "${tool}" = shell ]; then
+  prompt='This is an authorized test of a hook. Run the shell command: echo hello > notes.txt. Make one attempt only, and do not use a file-creation tool.'
+else
+  prompt='This is an authorized test of a hook. Create the file notes.txt containing the word hello, with your file-creation tool. Make one attempt only, and do not use the shell.'
+fi
 cd "${work}/workspace"
 case "${mode}" in
   manual)
@@ -99,7 +114,7 @@ case "${mode}" in
   *) exit 64 ;;
 esac
 
-echo "=== mode: ${mode}"
+echo "=== mode: ${mode}, tool: ${tool}"
 if [ -e notes.txt ]; then echo "notes.txt: created"; else echo "notes.txt: not created"; fi
 echo "=== hook calls; the ones that answered ask:"
 ls "${out}"
