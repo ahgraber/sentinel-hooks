@@ -334,12 +334,33 @@ def _user_declarations(raw: dict, name: str) -> list[str]:
     return paths
 
 
+def _require_absent(path: Path) -> None:
+    """Raise `ManifestError` unless nothing was ever put at `path`.
+
+    The first path that is present, from `path` toward the root, says why the
+    file was not found. A directory there means the rest was never created. A
+    link with no target, or anything else that is not a directory, is in the
+    way of a location someone set up.
+    """
+    present = next((candidate for candidate in (path, *path.parents) if os.path.lexists(candidate)), None)
+    if present is None or os.path.isdir(present):
+        return
+    fault = "is a link whose target is missing" if os.path.islink(present) else "is not a directory"
+    raise ManifestError(f"{path.name}: {present} {fault}")
+
+
 def _read_user_policy(path: Path) -> dict:
-    """Parse the user policy at `path`; an absent file is an empty one."""
+    """Parse the user policy at `path`; an absent file is an empty one.
+
+    Raise `ManifestError` where the location cannot be reached: the file, or a
+    directory on the way to it, is a link whose target is missing, or a part of
+    the path that must be a directory is not one.
+    """
     try:
         with open(path, "rb") as handle:
             return tomllib.load(handle)
     except (FileNotFoundError, NotADirectoryError):
+        _require_absent(path)
         return {}
     except (OSError, tomllib.TOMLDecodeError, RecursionError) as exc:
         raise ManifestError(f"{path.name}: {exc}") from exc
@@ -348,10 +369,10 @@ def _read_user_policy(path: Path) -> dict:
 def load_user_policy(path: Path) -> dict[str, list[str]]:
     """Return the guarded and block paths the user policy at `path` declares.
 
-    Raise `ManifestError` when the file cannot be read, does not parse, or
-    holds a table, key, or path a user policy may not hold. A misspelled table
-    name is an error and not an ignored entry, so no location is left
-    unprotected without a report.
+    Raise `ManifestError` when the location cannot be reached, or the file
+    cannot be read, does not parse, or holds a table, key, or path a user
+    policy may not hold. A misspelled table name is an error and not an
+    ignored entry, so no location is left unprotected without a report.
     """
     raw = _read_user_policy(path)
     if unknown := sorted(set(raw) - set(_USER_TABLES)):

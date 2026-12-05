@@ -98,6 +98,15 @@ The message describes the problematic file and the reason.
 The [invalid-file rules](policy-reference.qmd#invalid-files) list which protections stay in force until you repair it.
 Correct the file in your own editor, start a new session, check that the finding is gone, and then retry the action you wanted.
 
+Two reasons concern the location of the file, not its content:
+
+- `is a link whose target is missing`: the policy file, or the `sentinel` directory that holds it, is a link to a file or directory that no longer exists.
+  This happens when the link points into a checkout, and the checkout moved or changed to a revision without the file.
+  Restore the target, or point the link at the file's new place.
+  If you no longer want a policy, remove the link.
+- `is not a directory`: a file is where the `sentinel` directory must be.
+  Move/remove/rename that file and create the directory.
+
 ### Sentinel's own files are damaged
 
 A finding that names a file inside the Sentinel install means that the file is missing or damaged, and the repair is to install Sentinel again.

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Report a policy file at `~/.config/sentinel/guarded-paths.toml` that is a link to a missing file, or whose `sentinel` directory is a link to a missing directory or is a file, as a policy that does not load; Sentinel loaded it as an empty policy, so every location it protected lost its protection with no report.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

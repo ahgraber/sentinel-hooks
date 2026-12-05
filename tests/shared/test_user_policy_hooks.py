@@ -238,3 +238,50 @@ class TestAUserPolicyThatDoesNotLoad:
         broken.parent.mkdir()
         broken.write_text("[guarded\n")
         assert str(broken) in guarded_paths.load_policy(user_policy=broken).user_policy_error
+
+
+def link_user_policy_to_a_missing_file(home: Path) -> Path:
+    path = home / ".config" / "sentinel" / "guarded-paths.toml"
+    path.parent.mkdir(parents=True)
+    path.symlink_to(home / "checkout" / "guarded-paths.toml")
+    return path
+
+
+class TestAUserPolicyWhoseLocationCannotBeReached:
+    """Validates: UnreachableUserPolicy, UnreachableUserPolicyOnAnAgentThatCannotPrompt."""
+
+    def test_a_mutating_call_asks_and_a_read_proceeds(self, home: Path) -> None:
+        link_user_policy_to_a_missing_file(home)
+        notes = str(home.parent / "project" / "notes.txt")
+        assert decide(home, "Write", {"file_path": notes}) == ASKS
+        assert decide(home, "Bash", {"command": f"rm {notes}"}) == ASKS
+        assert decide(home, "Read", {"file_path": notes}) == dict.fromkeys(AGENTS, "allow")
+
+    def test_a_shipped_block_declaration_is_still_refused(self, home: Path) -> None:
+        link_user_policy_to_a_missing_file(home)
+        assert decide(home, "Read", {"file_path": "~/.codex/auth.json"}) == dict.fromkeys(AGENTS, "block")
+
+    @pytest.mark.parametrize("hook", ["block-sensitive-paths.py", "block-hook-tampering.py"])
+    def test_each_hook_names_the_user_policy_file_and_the_fault(self, home: Path, hook: str) -> None:
+        link = link_user_policy_to_a_missing_file(home)
+        notes = str(home.parent / "project" / "notes.txt")
+        tool = "Read" if hook == "block-sensitive-paths.py" else "Write"
+        result = alone(hook, home, tool, {"file_path": notes})
+        report = result.stderr if tool == "Read" else asked(result)
+        assert f"user policy {link}" in report
+        assert "is a link whose target is missing" in report
+
+    def test_the_refusal_where_no_prompt_is_honored_names_the_load_failure(self, home: Path) -> None:
+        link = link_user_policy_to_a_missing_file(home)
+        notes = str(home.parent / "project" / "notes.txt")
+        refused = hook_chain.run_alone(
+            "block-hook-tampering.py",
+            {"tool_name": "Write", "tool_input": {"file_path": notes}},
+            "codex",
+            home,
+            home.parent / "project",
+            None,
+        )
+        assert refused.returncode == 2
+        assert f"user policy {link}" in refused.stderr
+        assert "is a link whose target is missing" in refused.stderr

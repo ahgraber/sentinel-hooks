@@ -148,6 +148,31 @@ def test_a_policy_file_that_does_not_load_does_not_stop_the_settings_report(sess
     assert (f"Error: the user policy {user_policy}" in result.stderr) is ("user policy" in broken)
 
 
+def test_a_user_policy_that_links_to_a_missing_file_is_reported(session):
+    """Validates: UnreachableUserPolicy."""
+    _, home, _ = session
+    user_policy = home / ".config" / "sentinel" / "guarded-paths.toml"
+    user_policy.parent.mkdir(parents=True)
+    user_policy.symlink_to(home / "checkout" / "guarded-paths.toml")
+
+    result = run_session(session, pin="/bin/bash")
+
+    assert result.returncode == 2
+    assert f"Error: the user policy {user_policy} could not be loaded" in result.stderr
+    assert f"{user_policy} is a link whose target is missing" in result.stderr
+
+
+def test_a_configuration_directory_without_a_sentinel_directory_reports_no_user_policy(session):
+    """Validates: NoUserPolicyDirectory."""
+    _, home, _ = session
+    (home / ".config").mkdir()
+
+    result = run_session(session, pin="/bin/bash")
+
+    assert result.returncode == 0
+    assert "user policy" not in result.stderr
+
+
 @pytest.mark.parametrize("marker", [".git", ".jj", None])
 def test_project_settings_are_read_from_the_repository_root_down(session, tmp_path, marker):
     """Validates: JujutsuWorkspaceWithoutGit, DirectoryThatIsNotARepository.

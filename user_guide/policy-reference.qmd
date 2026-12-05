@@ -14,6 +14,10 @@ To add protection beyond Sentinel's built-in rules, you must create this file yo
 Sentinel reads the policy only from this location, so the policy is set per user, not per project, and it applies in every project you open.
 Sentinel reads the file again on each action, so a saved change applies to the next action in every agent.
 
+The user policy configuration file may be a symlink, for example into a repository of your settings.
+Where the file or the `sentinel` directory is a link whose target is missing, or a file is in place of the directory, Sentinel treats the policy as an [invalid file](#invalid-files), because a policy that you set up cannot be read.
+Where nothing is at the location, Sentinel reports nothing.
+
 ## Tables and records
 
 | Entry | Meaning |
@@ -52,7 +56,7 @@ Sentinel checks commands against your locations with the same method it uses for
 
 ## Invalid files
 
-An unreadable file, invalid TOML, an unknown table or key, or an invalid record produces a [session-start finding](session-start-report.qmd#your-policy-file-does-not-load).
+A location that cannot be reached, an unreadable file, invalid TOML, an unknown table or key, or an invalid record produces a [session-start finding](session-start-report.qmd#your-policy-file-does-not-load).
 Until you repair the file:
 
 - Sentinel applies its built-in policy.
