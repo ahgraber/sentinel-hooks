@@ -64,6 +64,7 @@ The change that lands second builds on what the first left.
 
 - `user-policy-widening`
 - `unreachable-user-policy`
+- `portable-codex-hook-commands`
 - `codex-session-start-errors`
 - `pi-subagent-enforcement`
 - `path-directory-guarding`
