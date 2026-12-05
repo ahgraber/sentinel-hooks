@@ -1,6 +1,6 @@
 # Change order
 
-Last reviewed: 2026-12-01
+Last reviewed: 2026-12-05
 
 This file lists the active changes whose order matters, and why.
 Refer to a change by its directory name, never by its position in a list.
@@ -63,6 +63,7 @@ The change that lands second builds on what the first left.
 ## Independent
 
 - `user-policy-widening`
+- `unreachable-user-policy`
 - `codex-session-start-errors`
 - `pi-subagent-enforcement`
 - `path-directory-guarding`
