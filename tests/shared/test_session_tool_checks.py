@@ -159,7 +159,7 @@ def test_a_user_policy_that_links_to_a_missing_file_is_reported(session):
 
     assert result.returncode == 2
     assert f"Error: the user policy {user_policy} could not be loaded" in result.stderr
-    assert f"{user_policy} is a link whose target is missing" in result.stderr
+    assert f"{user_policy} is a symbolic link whose target is missing" in result.stderr
 
 
 def test_a_configuration_directory_without_a_sentinel_directory_reports_no_user_policy(session):

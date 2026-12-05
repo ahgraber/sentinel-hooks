@@ -65,51 +65,6 @@ class TestWhatTheUserPolicyMayHold:
     def test_a_directory_that_was_never_created_declares_nothing(self, tmp_path: Path, missing: str) -> None:
         assert load_user_policy(tmp_path / missing / "guarded-paths.toml") == {"guarded": [], "block": []}
 
-
-def link_to_a_missing_file(directory: Path) -> tuple[Path, Path]:
-    """A user policy that is a link whose target is missing, and the path at fault."""
-    path = directory / "sentinel" / "guarded-paths.toml"
-    path.parent.mkdir(parents=True)
-    path.symlink_to(directory / "checkout" / "guarded-paths.toml")
-    return path, path
-
-
-def directory_is_a_link_to_a_missing_directory(directory: Path) -> tuple[Path, Path]:
-    (directory / "sentinel").symlink_to(directory / "checkout", target_is_directory=True)
-    return directory / "sentinel" / "guarded-paths.toml", directory / "sentinel"
-
-
-def directory_is_a_file(directory: Path) -> tuple[Path, Path]:
-    (directory / "sentinel").write_text("")
-    return directory / "sentinel" / "guarded-paths.toml", directory / "sentinel"
-
-
-UNREACHABLE = [
-    (link_to_a_missing_file, "a link whose target is missing"),
-    (directory_is_a_link_to_a_missing_directory, "a link whose target is missing"),
-    (directory_is_a_file, "not a directory"),
-]
-
-
-class TestALocationThatCannotBeReached:
-    """A location with something in the way is a lost policy, not one that was never written."""
-
-    @pytest.mark.parametrize(("arrange", "fault"), UNREACHABLE)
-    def test_the_load_fails_and_names_the_path_at_fault(self, tmp_path: Path, arrange, fault: str) -> None:
-        policy, at_fault = arrange(tmp_path)
-        with pytest.raises(ManifestError) as raised:
-            load_user_policy(policy)
-        assert str(at_fault) in str(raised.value)
-        assert fault in str(raised.value)
-
-    def test_the_shipped_declarations_stay_and_the_fault_names_the_file(self, shipped: dict[str, Path]) -> None:
-        policy_file, _ = link_to_a_missing_file(shipped["config"])
-        policy = judge(shipped, policy_file)
-        assert policy.error is None
-        assert str(policy_file) in policy.user_policy_error
-        assert policy.verdict(str(shipped["agent"] / "auth.json"), "read") == "block"
-        assert policy.verdict(str(shipped["agent"] / "settings.json"), "write") == "guarded"
-
     @pytest.mark.parametrize(
         ("text", "named"),
         [
@@ -141,6 +96,56 @@ class TestALocationThatCannotBeReached:
         path.mkdir(parents=True)
         with pytest.raises(ManifestError):
             load_user_policy(path)
+
+
+def link_to_a_missing_file(directory: Path) -> tuple[Path, Path]:
+    """A user policy that is a link whose target is missing, and the path at fault."""
+    path = directory / "sentinel" / "guarded-paths.toml"
+    path.parent.mkdir(parents=True)
+    path.symlink_to(directory / "checkout" / "guarded-paths.toml")
+    return path, path
+
+
+def directory_is_a_link_to_a_missing_directory(directory: Path) -> tuple[Path, Path]:
+    (directory / "sentinel").symlink_to(directory / "checkout", target_is_directory=True)
+    return directory / "sentinel" / "guarded-paths.toml", directory / "sentinel"
+
+
+def directory_is_a_file(directory: Path) -> tuple[Path, Path]:
+    (directory / "sentinel").write_text("")
+    return directory / "sentinel" / "guarded-paths.toml", directory / "sentinel"
+
+
+def directory_is_a_link_to_a_file(directory: Path) -> tuple[Path, Path]:
+    (directory / "elsewhere.toml").write_text("")
+    (directory / "sentinel").symlink_to(directory / "elsewhere.toml")
+    return directory / "sentinel" / "guarded-paths.toml", directory / "sentinel"
+
+
+def configuration_directory_is_a_link_to_a_missing_directory(directory: Path) -> tuple[Path, Path]:
+    (directory / "config").symlink_to(directory / "volume", target_is_directory=True)
+    return directory / "config" / "sentinel" / "guarded-paths.toml", directory / "config"
+
+
+UNREACHABLE = [
+    (link_to_a_missing_file, "a symbolic link whose target is missing"),
+    (directory_is_a_link_to_a_missing_directory, "a symbolic link whose target is missing"),
+    (directory_is_a_file, "not a directory"),
+    (directory_is_a_link_to_a_file, "not a directory"),
+    (configuration_directory_is_a_link_to_a_missing_directory, "a symbolic link whose target is missing"),
+]
+
+
+class TestALocationThatCannotBeReached:
+    """A location with something in the way is a lost policy, not one that was never written."""
+
+    @pytest.mark.parametrize(("arrange", "fault"), UNREACHABLE)
+    def test_the_load_fails_and_names_the_path_at_fault(self, tmp_path: Path, arrange, fault: str) -> None:
+        policy, at_fault = arrange(tmp_path)
+        with pytest.raises(ManifestError) as raised:
+            load_user_policy(policy)
+        assert str(at_fault) in str(raised.value)
+        assert fault in str(raised.value)
 
 
 @pytest.fixture
@@ -266,6 +271,16 @@ class TestAUserPolicyThatDoesNotLoad:
         assert policy.error is None
         assert str(unreadable) in policy.user_policy_error
         assert policy.verdict(str(shipped["agent"] / "auth.json"), "read") == "block"
+
+    def test_a_link_to_a_missing_file_keeps_the_shipped_policy_and_names_the_file(
+        self, shipped: dict[str, Path]
+    ) -> None:
+        policy_file, _ = link_to_a_missing_file(shipped["config"])
+        policy = judge(shipped, policy_file)
+        assert policy.error is None
+        assert str(policy_file) in policy.user_policy_error
+        assert policy.verdict(str(shipped["agent"] / "auth.json"), "read") == "block"
+        assert policy.verdict(str(shipped["agent"] / "settings.json"), "write") == "guarded"
 
     def test_a_valid_block_table_stays_in_force_beside_an_invalid_guarded_one(self, shipped: dict[str, Path]) -> None:
         keys = shipped["root"] / "mine" / "keys.yaml"

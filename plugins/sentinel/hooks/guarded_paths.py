@@ -339,21 +339,21 @@ def _require_absent(path: Path) -> None:
 
     The first path that is present, from `path` toward the root, says why the
     file was not found. A directory there means the rest was never created. A
-    link with no target, or anything else that is not a directory, is in the
-    way of a location someone set up.
+    symbolic link with no target, or anything else that is not a directory, is
+    in the way of a location someone set up.
     """
     present = next((candidate for candidate in (path, *path.parents) if os.path.lexists(candidate)), None)
     if present is None or os.path.isdir(present):
         return
-    fault = "is a link whose target is missing" if os.path.islink(present) else "is not a directory"
-    raise ManifestError(f"{path.name}: {present} {fault}")
+    fault = "is not a directory" if os.path.exists(present) else "is a symbolic link whose target is missing"
+    raise ManifestError(f"{present} {fault}")
 
 
 def _read_user_policy(path: Path) -> dict:
     """Parse the user policy at `path`; an absent file is an empty one.
 
     Raise `ManifestError` where the location cannot be reached: the file, or a
-    directory on the way to it, is a link whose target is missing, or a part of
+    directory on the way to it, is a symbolic link whose target is missing, or a part of
     the path that must be a directory is not one.
     """
     try:

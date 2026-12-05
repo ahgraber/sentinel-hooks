@@ -93,19 +93,21 @@ Correct the file's syntax, then start a new session and check that the finding i
 Error: the user policy /Users/you/.config/sentinel/guarded-paths.toml could not be loaded: a user policy may hold only `guarded` and `block`; it holds blocked. Its declarations are not in force. Mutating calls will ask for approval until it is repaired, or be refused where the agent cannot prompt.
 ```
 
-The error indicates that Sentinel found the policy file you wrote but could not use it.
-The message describes the problematic file and the reason.
+The error indicates that Sentinel could not use your policy file, or could not reach the location where it reads one.
+The message names the policy file and the reason.
 The [invalid-file rules](policy-reference.qmd#invalid-files) list which protections stay in force until you repair it.
 Correct the file in your own editor, start a new session, check that the finding is gone, and then retry the action you wanted.
 
-Two reasons concern the location of the file, not its content:
+Two reasons concern the location of the file, not its content.
+A session with no policy file reports them too, because Sentinel cannot tell whether a policy is beyond the path at fault.
+The message names that path, which is the policy file, the `sentinel` directory, or a directory above it such as `~/.config`:
 
-- `is a link whose target is missing`: the policy file, or the `sentinel` directory that holds it, is a link to a file or directory that no longer exists.
-  This happens when the link points into a checkout, and the checkout moved or changed to a revision without the file.
-  Restore the target, or point the link at the file's new place.
-  If you no longer want a policy, remove the link.
-- `is not a directory`: a file is where the `sentinel` directory must be.
-  Move/remove/rename that file and create the directory.
+- `is a symbolic link whose target is missing`: the named path is a symbolic link (symlink) to a file or directory that no longer exists.
+  This happens when the symbolic link points into a checkout, and the checkout moved or changed to a revision without the file.
+  Restore the target, or point the symbolic link at the target's new place.
+  If you no longer want a policy, remove the symbolic link.
+- `is not a directory`: the named path is a file, or a symbolic link to a file, where a directory must be.
+  Move, rename, or remove it, and create the directory.
 
 ### Sentinel's own files are damaged
 

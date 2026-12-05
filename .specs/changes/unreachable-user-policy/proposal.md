@@ -38,6 +38,8 @@ North star: "Ordinary, recoverable work proceeds without friction."
 
 - A regular policy file that a user deleted.
   Nothing is left at the location, so Sentinel cannot tell it from a policy that was never written.
+- A link to a directory that exists and holds no policy file, at the `sentinel` directory or above it.
+  A link to a directory does not show that a policy file was in it.
 - A path that a declaration names and that does not exist.
   A declaration protects a location whether or not anything is there.
 - The shipped manifest, which already fails to load when it is missing.
@@ -58,4 +60,9 @@ No reader changes.
 - 2026-12-05 The response to a location that cannot be reached: the response `UserPolicyLoadFailureIsReported` gives, an `Ask` on each call to a gated tool and a refusal where the agent honors no prompt, and not a report alone.
   Decided with the user.
 - 2026-12-05 A regular file in place of the directory that holds the policy is in scope, with the two link cases.
+  Decided with the user.
+- 2026-12-05 A link whose target is missing counts at every directory on the way to the policy, and not only at the `sentinel` directory, so a user with no policy and such a link above it gets the load failure.
+  Sentinel cannot tell whether a policy was beyond the link.
+  Decided with the user.
+- 2026-12-05 A `sentinel` directory that is a link to a directory with no policy file in it stays an absent policy, and is out of scope.
   Decided with the user.

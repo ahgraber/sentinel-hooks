@@ -22,7 +22,8 @@ Each caller already handles `ManifestError`.
 **Chosen:** after the open fails with `FileNotFoundError` or `NotADirectoryError`, the loader walks from the policy's location toward the root and stops at the first path for which `os.path.lexists` is true.
 The policy is absent when that path is a directory, by `os.path.isdir`, which follows links.
 In every other case the loader raises `ManifestError`.
-The reason names that path and says either that it is a link whose target is missing, or that it is not a directory.
+The reason names that path.
+It says that the path is a symbolic link whose target is missing where `os.path.exists` is false for it, and that the path is not a directory in every other case, which includes a link to a file.
 
 **Rationale:** the first path that is present is the only one that says why the file was not found.
 A directory there means the rest of the path was never created, which is the state of a user who wrote no policy.
@@ -48,6 +49,27 @@ That is the response `UserPolicyLoadFailureIsReported` already specifies, and on
 - Report at session start and let calls proceed: Codex and Copilot may not show the report, and the declared locations stay unprotected until the user sees it.
   The user declined this on 2026-12-05.
 
+### Decision: EveryDirectoryOnTheWayCounts
+
+**Problem:** a review of the first implementation named two cases the proposal had not decided.
+In the first, a user wrote no policy, and the configuration directory or a directory above it is a link whose target is missing, or is a file.
+The load fails, so that user gets a prompt on each mutating call.
+In the second, the `sentinel` directory is a link to a directory that exists, and the policy file in it is gone.
+The policy loads as empty with no report.
+
+**Chosen:** the first case stays a load failure, and the second stays an absent policy.
+A link whose target is missing, or a file, counts at every directory on the way to the policy, and not only at the `sentinel` directory.
+A link to a directory that exists and holds no policy file does not count.
+
+**Rationale:** the user decided both on 2026-12-05, after a review named each case.
+Beyond a link whose target is missing Sentinel cannot tell whether a policy was written, and a silent loss of declarations costs more than prompts on a machine whose configuration directory is already broken.
+A link to a directory that exists does not show that a policy file was in it, and a user who links a whole configuration directory and wrote no policy is common.
+
+**Alternatives considered:**
+
+- Stop the walk at the `sentinel` directory: a user whose configuration directory is a link into a checkout loses the policy with no report when that link breaks.
+- Fail the load where the `sentinel` directory is a link and holds no policy file: this reports a user who linked the directory and wrote no policy.
+
 ## Architecture
 
 ```text
@@ -72,3 +94,10 @@ ManifestError -> with_user_policy -> PathPolicy.user_policy_error
 - **A link that is replaced between the failed open and the check**: the check reads the state after the failure, so it can report a location that has just become reachable.
   The next tool call loads the policy again, so the wrong answer lasts one call.
 - **`_valid_user_block` reads the file a second time after a failure**: for a location that cannot be reached the second read raises the same error, and the function returns no block paths, which is correct because no table can be read.
+
+## Spec Changes
+
+- **Change:** guarded-path-declarations: add the scenario `ConfigurationDirectoryIsALinkToAMissingDirectory` to `UserPolicyAddsDeclarations`, for a link to a missing directory in place of the user's configuration directory.
+  **Source:** the requirement `UserPolicyAddsDeclarations`, which says that a location cannot be reached when "a directory on the way to it" is a link whose target is missing, and the decision `EveryDirectoryOnTheWayCounts`.
+  **Rationale:** the requirement covers every directory on the way to the policy, and its other scenarios show only the policy file and the `sentinel` directory, so a reader could take the rule to stop there.
+  **Approved by user:** 2026-12-05

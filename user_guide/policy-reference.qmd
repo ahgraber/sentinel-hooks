@@ -14,9 +14,10 @@ To add protection beyond Sentinel's built-in rules, you must create this file yo
 Sentinel reads the policy only from this location, so the policy is set per user, not per project, and it applies in every project you open.
 Sentinel reads the file again on each action, so a saved change applies to the next action in every agent.
 
-The user policy configuration file may be a symlink, for example into a repository of your settings.
-Where the file or the `sentinel` directory is a link whose target is missing, or a file is in place of the directory, Sentinel treats the policy as an [invalid file](#invalid-files), because a policy that you set up cannot be read.
+The policy file may be a symbolic link (symlink), for example into a repository of your settings.
+Where the file, or a directory on the way to it, is a symbolic link whose target is missing, or a file is in place of one of those directories, Sentinel treats the policy as an [invalid file](#invalid-files), because a policy that you set up cannot be read.
 Where nothing is at the location, Sentinel reports nothing.
+This includes a `sentinel` directory that is a symbolic link to a directory with no policy file in it.
 
 ## Tables and records
 

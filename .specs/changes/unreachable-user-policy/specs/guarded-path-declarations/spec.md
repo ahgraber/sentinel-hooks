@@ -63,6 +63,12 @@ An agent can create a file there without a prompt, and a cloned repository arriv
 - **WHEN** the user policy is loaded
 - **THEN** the load fails, and the reason names the link
 
+#### Scenario: ConfigurationDirectoryIsALinkToAMissingDirectory
+
+- **GIVEN** a link in place of the user's configuration directory, and no directory at the link's target
+- **WHEN** the user policy is loaded
+- **THEN** the load fails, and the reason names the link
+
 #### Scenario: UserPolicyDirectoryIsAFile
 
 - **GIVEN** a regular file in place of the directory that holds the user policy

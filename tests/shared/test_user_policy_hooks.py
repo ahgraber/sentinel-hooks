@@ -247,11 +247,26 @@ def link_user_policy_to_a_missing_file(home: Path) -> Path:
     return path
 
 
+def put_in_the_way(home: Path, what: str) -> None:
+    """Make the user policy's location one that cannot be reached."""
+    directory = home / ".config" / "sentinel"
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    if what == "a file in place of the directory":
+        directory.write_text("")
+    elif what == "a link to a missing directory":
+        directory.symlink_to(home / "checkout", target_is_directory=True)
+    else:
+        link_user_policy_to_a_missing_file(home)
+
+
 class TestAUserPolicyWhoseLocationCannotBeReached:
     """Validates: UnreachableUserPolicy, UnreachableUserPolicyOnAnAgentThatCannotPrompt."""
 
-    def test_a_mutating_call_asks_and_a_read_proceeds(self, home: Path) -> None:
-        link_user_policy_to_a_missing_file(home)
+    @pytest.mark.parametrize(
+        "what", ["a link to a missing file", "a link to a missing directory", "a file in place of the directory"]
+    )
+    def test_a_mutating_call_asks_and_a_read_proceeds(self, home: Path, what: str) -> None:
+        put_in_the_way(home, what)
         notes = str(home.parent / "project" / "notes.txt")
         assert decide(home, "Write", {"file_path": notes}) == ASKS
         assert decide(home, "Bash", {"command": f"rm {notes}"}) == ASKS
@@ -269,7 +284,7 @@ class TestAUserPolicyWhoseLocationCannotBeReached:
         result = alone(hook, home, tool, {"file_path": notes})
         report = result.stderr if tool == "Read" else asked(result)
         assert f"user policy {link}" in report
-        assert "is a link whose target is missing" in report
+        assert f"{link} is a symbolic link whose target is missing" in report
 
     def test_the_refusal_where_no_prompt_is_honored_names_the_load_failure(self, home: Path) -> None:
         link = link_user_policy_to_a_missing_file(home)
@@ -284,4 +299,4 @@ class TestAUserPolicyWhoseLocationCannotBeReached:
         )
         assert refused.returncode == 2
         assert f"user policy {link}" in refused.stderr
-        assert "is a link whose target is missing" in refused.stderr
+        assert "is a symbolic link whose target is missing" in refused.stderr
