@@ -201,9 +201,10 @@ def codex_hooks(world: Path, command: str) -> Path:
     return write(world, "home/.codex/hooks.json", json.dumps(hooks))
 
 
-def test_one_sentinel_hook_switched_off_is_reported(world) -> None:
+@pytest.mark.parametrize("copy", ["/plugins/sentinel", "'~/.codex/plugins/cache/sentinel-hooks/sentinel/0.1.0'"])
+def test_one_sentinel_hook_switched_off_is_reported(world, copy: str) -> None:
     """Validates: OneSentinelHookSwitchedOff. The report names the harness, the file, and the hook."""
-    hooks = codex_hooks(world, f"sh -c 'echo \"{CODEX_HOOK_MARKER}\"' /plugins/sentinel/hooks/block-leaks.py")
+    hooks = codex_hooks(world, f"sh -c 'echo \"{CODEX_HOOK_MARKER}\"' {copy}/hooks/block-leaks.py")
     config = write(world, "home/.codex/config.toml", f'[hooks.state."{hooks}:pre_tool_use:0:1"]\nenabled = false\n')
 
     (finding,) = report(world)

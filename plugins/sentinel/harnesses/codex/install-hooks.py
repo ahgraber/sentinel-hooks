@@ -40,9 +40,21 @@ from json_records import parse_json  # noqa: E402
 MISSING_HOOK_NOTICE = "Sentinel: $0 is missing. Run:"
 
 
+def beneath_home(path: Path) -> str | None:
+    """Return `path` with `~` for the user's home directory, or None where it is not beneath that directory."""
+    try:
+        return "~/" + path.relative_to(Path.home().resolve()).as_posix()
+    except (ValueError, RuntimeError):
+        return None
+
+
 def installer_command() -> str:
-    """Return the installer's path with the version directory as a glob, so it names whichever copy is installed."""
-    return str(PLUGIN_ROOT.parent / "*" / "harnesses" / "codex" / Path(__file__).name)
+    """Return the installer's path with the version directory as a glob, so it names whichever copy is installed.
+
+    A path beneath the user's home directory starts with `~`, so the command is the same on every machine.
+    """
+    path = PLUGIN_ROOT.parent / "*" / "harnesses" / "codex" / Path(__file__).name
+    return beneath_home(path) or str(path)
 
 
 def guarded(command: str) -> str:
@@ -50,13 +62,19 @@ def guarded(command: str) -> str:
 
     Codex runs a hook command through the user's login shell, which may not be a
     POSIX shell; `sh -c` keeps the guard working under any of them.
+
+    A hook beneath the user's home directory is written with `~`, and the script
+    puts `HOME` in its place when it runs, so one hook file serves machines whose
+    home directories differ. The `~` is quoted, so no shell expands it first.
     """
-    hook, *arguments = shlex.split(command.replace("${PLUGIN_ROOT}", str(PLUGIN_ROOT)))
+    hook, *arguments = (word.replace("${PLUGIN_ROOT}", str(PLUGIN_ROOT)) for word in shlex.split(command))
+    portable = beneath_home(Path(hook))
+    run = '"$HOME${0#\\~}"' if portable else '"$0"'
     script = (
-        f'test -x "$0" || {{ echo "{MISSING_HOOK_NOTICE}" {shlex.quote(installer_command())} >&2; exit 2; }}; '
-        'exec "$0" "$@"'
+        f'test -x {run} || {{ echo "{MISSING_HOOK_NOTICE}" {shlex.quote(installer_command())} >&2; exit 2; }}; '
+        f'exec {run} "$@"'
     )
-    return shlex.join(["sh", "-c", script, hook, *arguments])
+    return shlex.join(["sh", "-c", script, portable or hook, *arguments])
 
 
 def linked_file(path: Path) -> Path:

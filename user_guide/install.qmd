@@ -87,6 +87,10 @@ An extra step writes Sentinel's hooks into your Codex hook file, and you repeat 
 The hook file names the installed copy of Sentinel by its version, so you must run the hook installer again after each update.
 If an update removes the copy that the hook file names, the hooks refuse every tool call and print the installer command to run.
 
+The hook file names a copy beneath your home directory with `~`, and each hook finds your home directory when it runs.
+You can therefore share one hook file between computers whose home directories differ, for example through a symbolic link into a repository of your settings.
+Each computer that shares the file must have the same version of Sentinel installed; a computer with another version refuses every tool call until you install that version there.
+
 ### Update Codex's copy
 
 1. Update the marketplace:

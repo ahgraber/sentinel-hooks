@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Write each Codex hook command with `~` for the home directory, so one `hooks.json` shared between computers with different home directories runs Sentinel's hooks on each; run `install-hooks.py` once after the update, and trust the hooks again in `/hooks` if Codex asks.
+
 ### Fixed
 
 - Report a policy file at `~/.config/sentinel/guarded-paths.toml` that is a symbolic link to a missing file, or that lies beneath a symbolic link to a missing directory or beneath a file, as a policy that does not load; Sentinel loaded it as an empty policy, so every location it protected lost its protection with no report.

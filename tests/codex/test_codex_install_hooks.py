@@ -11,12 +11,14 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 
 from conftest import REPO_ROOT
+from hypothesis import given, settings, strategies as st
 import pytest
 
 PLUGIN_DIR = REPO_ROOT / "plugins" / "sentinel"
@@ -31,11 +33,14 @@ def install_plugin(codex_home: Path, version: str = "0.1.0") -> Path:
     return root
 
 
-def run_installer(plugin_root: Path, codex_home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def run_installer(
+    plugin_root: Path, codex_home: Path, *args: str, home: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the installer of the copy at `plugin_root`; without `home`, the copy is outside the home directory."""
     installer = plugin_root / "harnesses" / "codex" / "install-hooks.py"
     return subprocess.run(
         [sys.executable, str(installer), *args],
-        env={"CODEX_HOME": str(codex_home), "PATH": "/usr/bin:/bin"},
+        env={"CODEX_HOME": str(codex_home), "HOME": str(home or codex_home / "no-home"), "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
         check=False,
@@ -201,6 +206,101 @@ def test_a_written_entry_refuses_with_the_installer_command_when_its_hook_is_mis
     assert missing.returncode == 2
     assert "install-hooks.py" in missing.stderr
     assert str(hook) in missing.stderr
+
+
+def install_beneath(home: Path) -> Path:
+    """Install the plugin and Sentinel's hooks beneath `home`, and return the hook file."""
+    codex_home = home / ".codex"
+    result = run_installer(install_plugin(codex_home), codex_home, home=home)
+    assert result.returncode == 0, result.stderr
+    return codex_home / "hooks.json"
+
+
+def run_entry(entry: str, home: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["/bin/sh", "-c", entry],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_two_home_directories_give_the_same_commands(tmp_path: Path) -> None:
+    """Validates: TwoHomeDirectoriesGiveTheSameCommands."""
+    first = commands(install_beneath(tmp_path / "first"))
+    second = commands(install_beneath(tmp_path / "second home"))
+
+    assert first == second
+    assert not any(str(tmp_path) in command for command in first)
+
+
+def test_a_command_runs_the_hook_beneath_the_home_of_the_user_who_runs_it(tmp_path: Path) -> None:
+    """Validates: CommandRunsTheHookBeneathTheHomeOfTheRunningUser, NoCopyBeneathTheHomeOfTheRunningUser."""
+    entry = next(command for command in commands(install_beneath(tmp_path / "first")) if "git-baseline.sh" in command)
+    second = tmp_path / "second home"
+    stand_in = install_plugin(second / ".codex") / "hooks" / "git-baseline.sh"
+    stand_in.write_text('#!/bin/sh\necho "$0" "$@"\n')
+    (tmp_path / "third").mkdir()
+
+    present = run_entry(entry, second)
+    missing = run_entry(entry, tmp_path / "third")
+
+    assert present.returncode == 0, present.stderr
+    assert present.stdout.split() == [*str(stand_in).split(), *shlex.split(entry)[4:]]
+    assert missing.returncode == 2
+    assert "~/.codex/plugins/cache/sentinel-hooks/sentinel/*/harnesses/codex/install-hooks.py" in missing.stderr
+    assert str(tmp_path) not in missing.stderr
+
+
+# The characters a shell or a JSON file reads specially, and two it does not.
+HOME_NAMES = st.text(st.sampled_from(" \t\n'\"$\\`-~*?;&|#%!(){}[]<>.ab"), min_size=1, max_size=10).filter(
+    lambda name: name not in {".", ".."}
+)
+
+
+@pytest.fixture(scope="module")
+def commands_beneath_a_plain_home(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
+    return commands(install_beneath(tmp_path_factory.mktemp("plain") / "home"))
+
+
+@settings(max_examples=100, deadline=None)
+@given(name=HOME_NAMES)
+def test_the_commands_are_the_same_and_run_the_hook_beneath_any_home_directory(
+    tmp_path_factory: pytest.TempPathFactory, commands_beneath_a_plain_home: list[str], name: str
+) -> None:
+    """Validates: CodexHookCommandsHoldNoHomeDirectory."""
+    home = tmp_path_factory.mktemp("world") / name
+    installed = commands(install_beneath(home))
+    entry = next(command for command in installed if "git-baseline.sh" in command)
+    stand_in = home / ".codex/plugins/cache/sentinel-hooks/sentinel/0.1.0/hooks/git-baseline.sh"
+    stand_in.write_text('#!/bin/sh\nprintf "%s\\0" "$0" "$@"\n')
+
+    present = run_entry(entry, home)
+    stand_in.unlink()
+    missing = run_entry(entry, home)
+
+    assert installed == commands_beneath_a_plain_home
+    assert present.stdout.split("\0")[:-1] == [str(stand_in), *shlex.split(entry)[4:]]
+    assert missing.returncode == 2
+    assert "~/.codex/plugins/cache/sentinel-hooks/sentinel/*/harnesses/codex/install-hooks.py" in missing.stderr
+    assert str(home) not in missing.stderr
+
+
+def test_an_install_replaces_entries_that_hold_the_home_directory(tmp_path: Path) -> None:
+    """Validates: EntriesWithAFullPathAreReplaced."""
+    home = tmp_path / "home"
+    codex_home = home / ".codex"
+    plugin_root = install_plugin(codex_home)
+    run_installer(plugin_root, codex_home)
+    assert all(str(home) in command for command in commands(codex_home / "hooks.json"))
+
+    result = run_installer(plugin_root, codex_home, home=home)
+
+    assert result.returncode == 0, result.stderr
+    installed = commands(codex_home / "hooks.json")
+    assert not any(str(home) in command for command in installed)
+    assert len(installed) == sum(len(group["hooks"]) for groups in REGISTRATION["hooks"].values() for group in groups)
 
 
 def test_a_linked_hook_file_is_written_through_the_link(codex_home: Path, tmp_path: Path) -> None:
