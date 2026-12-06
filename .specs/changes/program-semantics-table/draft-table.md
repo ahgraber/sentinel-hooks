@@ -1,7 +1,7 @@
 # Draft: program semantics catalog
 
 This is a working document for the user to react to, not a spec, design, or task list.
-It proposes the schema of the program catalog under `hooks/programs/`, which `proposal.md` describes, and shows its shape on a few rows.
+It proposes the schema of the program catalog under `plugins/sentinel/hooks/programs/`, which `proposal.md` describes, and shows its shape on a few rows.
 The rows below illustrate the schema and are not audited; the audit writes the real rows.
 
 ## Purpose
@@ -13,20 +13,37 @@ The catalog holds no policy.
 
 ## Prior art
 
-No existing project holds per-argument effects for many programs; the schema combines the first four below, and the fifth seeds rows and bypass cases.
+No existing project holds per-argument effects for the programs this catalog covers.
+The schema combines ideas from the first four projects below.
+The last three seed rows, option arity, and test cases, and each seeded row is still audited from primary sources.
+Each project was checked at its source on 2026-12-06 unless the entry gives another date.
 
 - Fig completion specs (`withfig/autocomplete`, MIT): the option, argument, and subcommand tree, `isCommand` for an argument that is a command line, and parser directives for options that must precede operands, single-dash long options, and required separators.
   The data is shallow: `src/sudo.ts` declares two of sudo's value options.
-- Codex's removed `execpolicy-legacy` (Apache-2.0): operand types `ARG_RFILES` and `ARG_WFILE`, and per-program `should_match` and `should_not_match` cases.
+- Codex's `execpolicy-legacy` (Apache-2.0): operand types `ARG_RFILES` and `ARG_WFILE`, and per-program `should_match` and `should_not_match` cases.
+  Codex removed the crate on 2026-07-10 (`openai/codex` pull request 32093, "Remove the legacy exec policy engine"), so the types are read from the repository's history.
 - GTFOBins (GPL-3.0): a per-program list of capabilities such as shell, command, file read, and file write, used as a checklist of programs to audit.
 - `cc-safety-net` (MIT): wrapper stripping for `sudo`, `env`, `env -S`, and `command -pv`, whose tests are a source of bypass cases for the verdict table.
-- Tracekit (`Cygnux-Labs/Tracekit`, MIT, read at `218f2bf`, 2026-10-25): `tracekit/policy2/shell.py` holds tables of about 60 passthrough wrappers and 12 launchers (`WRAPPERS`, `RUNNERS`, `PARALLEL_OPTS`, `DASH_C`, `SHELL_VALUE_OPTS`, `INTERP_VALUE_OPTS`), each with the options that take a value and the positional words before the command, plus interpreter code flags (`CODE_FLAGS`) and the shells it reads (`SHELLS`) and does not (`FOREIGN_SHELLS`).
-  It has no file effects, so it seeds the wrapper, launcher, and interpreter rows and `_coverage.toml`, and each seeded row is still audited from primary sources.
-  `docs/limits.md` lists, per rule, the spellings its parser misses (a wrapper not in its tables such as `bwrap`, `git -c alias.*`, SQL sent to `psql` by here-document, `git apply`), which are bypass cases for the verdict table.
+- Tracekit (`Cygnux-Labs/Tracekit`, MIT) holds two kinds of data.
+  - `tracekit/policy2/shell.py` (read at `218f2bf`, 2026-10-25) holds tables of about 60 passthrough wrappers and 12 launchers (`WRAPPERS`, `RUNNERS`, `PARALLEL_OPTS`, `DASH_C`, `SHELL_VALUE_OPTS`, `INTERP_VALUE_OPTS`), each with the options that take a value and the positional words before the command, plus interpreter code flags (`CODE_FLAGS`) and the shells it reads (`SHELLS`) and does not (`FOREIGN_SHELLS`).
+    These seed the wrapper, launcher, and interpreter rows and `_coverage.toml`.
+  - `tracekit/policy2/grammars/` holds one JSON file for each of `aws`, `curl`, `docker`, `gcloud`, `gh`, `git`, `kubectl`, `npm`, `pip`, and `terraform`.
+    Each file lists, per subcommand, every flag with whether it takes a value, its short spellings, and its negated forms, and names the upstream repository, tag, and commit it was taken from, as `git/git` at `v2.56.1`.
+    The audit takes the method: for a program with a large option set, option arity is derived from the program's source at a named commit, not typed by hand.
+  - Neither holds file effects.
+  - `docs/limits.md` lists, per rule, the spellings its parser misses (a wrapper not in its tables such as `bwrap`, `git -c alias.*`, SQL sent to `psql` by here-document, `git apply`), which are bypass cases for the verdict table.
+- `bash-classify` (`fprochazka/bash-classify`, MIT): one YAML file per command in `src/bash_classify/commands/`, checked against a JSON Schema; its README counts more than 150.
+  A file holds a classification and a risk level per subcommand, each option with `takes_value`, and `delegates_to` for a wrapper such as `xargs`, `sudo`, or `env`.
+  The README shows a class for a subcommand as a whole and no effect per argument.
+  It seeds option arity and wrapper and subcommand rows.
+- `nah` (`manuelschipper/nah`, MIT, Rust): its README says it "parses tool calls into typed effects: programs that run, files read or written".
+  `nah test --json` evaluates a command without running it and prints the plan the engine made.
+  A research pass on 2026-12-06 reported 167 JSON models that bind flags and positionals to read, write, delete, and code-execution effects, mostly for cloud, database, and archive tools, with `tar`, `rm`, and `find` held in Rust code; that count and that split were not checked again here.
+  The audit reads its models where a row overlaps, and its plan for a command is a second reading to compare with the walker's.
 
 ## Schema
 
-The catalog is one TOML file per program, `hooks/programs/<name>.toml`, named by base name, with an alias index beside it.
+The catalog is one TOML file per program, `plugins/sentinel/hooks/programs/<name>.toml`, named by base name, with an alias index beside it.
 The illustrative rows below write each file's table as `[programs.<name>]` to show several in one block.
 
 ### Program fields
@@ -74,6 +91,9 @@ Each entry of `operands` has an `arg` type and a `count`: a number, `rest`, `res
 
 - `value`: a plain value, not a path.
 - `path-read`, `path-write`, `path-delete`, `path-modify` (permissions, ownership, or times), `path-run` (a script or program the command runs).
+- `path-load`: a file the program reads for its own use and does not copy to its output, as the bundle of `curl --cacert <bundle>` and `uv pip install --cert <bundle>`.
+  A row uses `path-load` only where the audit shows that no option of the program prints the file; otherwise the word is `path-read`, as the file of `openssl x509 -in <file>` is, because the command prints the certificate unless `-noout` is given.
+  Every check that treats a `path-read` as a read treats a `path-load` as one too.
 - `chdir`: the directory the command runs in, as `env -C`, `git -C`, and `sudo -D`.
 - `command`: the rest of the words are a command line, read again from the start of the catalog.
 - `shell-text`: text the program runs as Bash-like shell code, lexed again by the hooks, as `bash -c` and `su -c`.
@@ -129,7 +149,7 @@ The pilot also showed that `find` run from Claude Code's Bash tool reports `bfs`
 Claude Code's shell defines `find` as a function that runs the `bfs` built into the `claude` binary, and `grep` as a function that runs a built-in `ugrep`, falling back to the `grep` on `PATH` only for options that start a filter, a pager, or a configuration file.
 On the same host, `PATH` resolves `find` to GNU findutils 4.10.0, `sed` to GNU sed 4.10, `tar` to GNU tar 1.35, and `sudo` and `make` to the system binaries.
 The implementations a row covers therefore come from what each agent's shell runs on each host, including functions its harness defines, not from the platform's default.
-The audit starts with an inventory per host and per agent; the macOS inventory for Claude Code is in `._scratch/program-semantics-pilot/inventory-darwin.json`.
+The audit starts with an inventory per host and per agent; the macOS inventory for Claude Code is `inventory-darwin.json` in `._scratch/program-semantics-pilot/` of the maintainer's main checkout, which is not tracked.
 
 ## Illustrative rows
 
@@ -313,14 +333,52 @@ note = "Extract writes beneath the `-C` directory or the working directory as we
 
 [programs.git]
 parser = { options-before-operands = true }
+hidden-inputs = [
+  { kind = "runs", source = "config", names = [
+    "core.pager",
+    "diff.external",
+    "core.fsmonitor",
+  ] },
+  { kind = "runs", source = "env", names = [
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_SSH_COMMAND",
+  ] },
+]
 persistent-options = [
-  { names = ["-C"], value = "separate", arg = "chdir" },
-  { names = ["-c"], value = "separate", arg = "value" },
-  { names = ["--git-dir", "--work-tree"], value = "separate", arg = "chdir" },
+  { names = [
+    "-C",
+  ], value = "separate", arg = "chdir" },
+  { names = [
+    "-c",
+  ], value = "separate", arg = "value", config-key-effects = true },
+  { names = [
+    "--config-env",
+  ], value = "separate", arg = "value", config-key-effects = true },
+  { names = [
+    "--git-dir",
+    "--work-tree",
+  ], value = "separate", arg = "value" },
 ]
 subcommands.rm = { operands = [{ arg = "path-delete", count = "rest" }] }
 subcommands.clean = { operands = [{ arg = "path-delete", count = "rest" }] }
-note = "Partial. `-c core.pager=...` and `alias.*=!...` carry shell text; a value-pattern field may be needed, and the pilot decides."
+subcommands.diff = { options = [
+  { names = [
+    "--output",
+  ], value = "attached-only", arg = "path-write" },
+], operands = [
+  { arg = "path-read", count = "rest" },
+] }
+subcommands.grep = { options = [
+  { names = [
+    "-O",
+    "--open-files-in-pager",
+  ], value = "optional-attached", arg = "path-run" },
+], operands = [
+  { arg = "value", count = 1 },
+  { arg = "path-read", count = "rest" },
+] }
+note = "Partial. `-c core.pager=<cmd>` and `-c alias.x=!<cmd>` carry shell text through `config-key-effects`. `--git-dir` and `--work-tree` locate repository state, which the reading keeps in the command's context. A revision operand such as `HEAD:<file>` is not typed here; the audit decides it."
 
 [programs.rg]
 hidden-inputs = ["env:RIPGREP_CONFIG_PATH"]
@@ -339,8 +397,8 @@ note = "Partial. `--no-config` removes the hidden input; the read classifier req
 - Keep assignments and redirection targets in the reading; redirections are judged by the outer shell's directory, and assignments by the environment-name table and the inner program's hidden inputs.
 - Look up the first word's base name, then its aliases; keep the spelling as written, for the read exemption.
   No row: unrecognized.
-- Read options by the row's parser rules: clusters letter by letter, values separate or attached, unique long prefixes, `--`, numeric options, and dashless clusters.
-  An unlisted option ends the reading as unrecognized.
+- Read options by the row's parser rules: clusters letter by letter, values separate or attached, `--`, numeric options, and dashless clusters.
+  An unlisted option ends the reading as unrecognized, and a long option shortened to a prefix is an unlisted option.
 - Apply modes and retyped operands, then type the operands by `count`.
   An unresolvable word ends the reading.
 - For a `command` operand, read the rest from the top in the context the wrapper sets, so wrappers nest in any order.
@@ -351,7 +409,7 @@ note = "Partial. `--no-config` removes the hidden input; the read classifier req
 
 ## Decisions
 
-The user decided each item below on 2026-10-16; none is open.
+The user decided each item below on the date it gives; none is open.
 
 Decided 2026-10-16, restated after review: the read classifier keeps an explicit admitted list.
 Each entry names a program, the options it refuses, and the options that neutralize its hidden inputs.
@@ -364,10 +422,12 @@ Decided 2026-10-16: a program with no row, an invalid row, or an unknown option 
 No global gate on unknown programs is added.
 A program the catalog does not list is reported with a warning at each use on Claude Code and Pi, and counted, with a report file, at session start.
 
-Decided 2026-10-16: every rule that detects a danger matches a program by base name, so `/usr/bin/sudo` and a nix store `sudo` are `sudo`.
-The read exemption applies only to a bare name or a path in a trusted system directory.
+Decided 2026-10-16: every rule that detects a danger matches a program by base name, so `/usr/bin/sudo` and `/usr/local/bin/sudo` are `sudo`.
+The read exemption applies only to a bare name or a path in a trusted directory.
+A trusted directory is one that only root can change and that holds the system's own programs, such as `/usr/bin` and `/bin`.
+The read list names each trusted directory, so a platform that keeps its system programs elsewhere is covered by naming that directory (wording decided 2026-12-06).
 
-Decided 2026-10-16: one TOML file per program under `hooks/programs/`, with an alias index, loaded by `program_catalog.py`.
+Decided 2026-10-16: one TOML file per program under `plugins/sentinel/hooks/programs/`, with an alias index, loaded by `program_catalog.py`.
 
 Decided 2026-10-16: an interpreter given no script operand reads its program from standard input, for every interpreter row, not the shells alone.
 
@@ -393,27 +453,52 @@ Decided 2026-10-16: `uv run` is a launcher, not an interpreter.
 - `uvx <name>` keeps `uv`'s install effects whether or not `<name>` has a row.
   A `uvx` tool with no row is unrecognized and reported as uncataloged; tools agents run often, such as `ruff` and `pre-commit`, get rows in the first audit batch, as `uv` does.
 
+Decided 2026-10-17: a long option shortened to a prefix is an option the entry does not list, and it ends the reading.
+
+Decided 2026-12-06: read admission for `git` is part of this change, and the `git` row and the read list carry it.
+The user approved the subcommand list and the configuration rule below on the same day.
+
+- The read list admits `git` for the subcommands that only read: `diff`, `show`, `log`, `blame`, `grep`, and `status`.
+
+- Git configuration can name a program that such a command runs, as `core.pager` and `diff.external` do, and the `git` row states it as a hidden input.
+  That hidden input does not bar admission, and no option has to neutralize it.
+  The same configuration runs the same program for `git diff` with no path, which names no guarded location and is not gated.
+
+- A `git` command is not a read when it sets configuration with `-c` or `--config-env`, follows an assignment to a Git environment variable such as `GIT_EXTERNAL_DIFF`, or carries an option the row types as running a program or writing a file, as `--output` and `git grep --open-files-in-pager`.
+
+- The test of the admitted list accepts the `git` entry's hidden inputs by this decision; for every other entry the rule of 2026-10-16 above holds.
+
+Decided 2026-12-06: a command may name a trust store that the user can change when the catalog shows that only the tool reads it and the tool only reads it, so the contents do not reach the agent.
+
+- The reading is complete, the program has a row, and every word that names the trust store carries `path-load` and no other effect.
+- `curl --cacert <bundle>` and `uv pip install --cert <bundle>` meet the condition.
+- `openssl x509 -in <bundle>` does not, and neither does `cat <bundle>`: each prints the file.
+- This replaces the answer given earlier the same day, which left the rule out.
+
 ## Inconsistencies the catalog resolves
 
-Each item was verified on 2026-10-16 against commit `b5817eb` with a scratch script importing the hook modules.
+Each item was run on 2026-12-06 against commit `2b9e823` with a scratch script that imports the hook modules and runs the hooks.
 
-- `env sudo rm -rf <dir>`: `invoked` returns `rm`; `destroyed_operands` returns nothing, because it strips one privilege wrapper and one execution wrapper instead of repeating.
-- `sudo --user root <cmd>` and `sudo -nu root <cmd>`: `invoked` returns `root` as the program.
-  The privilege table lists only short value options, and the walker does not read a value letter inside a cluster.
-- `sudo --us root <cmd>`: `--us` is a unique prefix of `--user` under getopt_long; `invoked` returns `root`.
-  Under the catalog the abbreviation ends the reading, and `sudo` is still refused as the program.
-  Whether sudo accepts the prefix is unverified: `block-dangerous-bash.sh` refuses the agent's probe, a `sudo` call with a shortened `--version`.
-- `env -S '<cmd> <args>'`: the quoted string becomes the program name.
-- `caffeinate -ims rm -rf <dir>`: `invoked` returns `caffeinate`, and no destroy is read.
+- `env sudo rm -rf <dir>`: `invoked` returns `rm`, and the segment's destroyed operands are empty.
+  `block-destructive-ops.py` still refuses this command.
+- `sudo --user root <cmd>`, `sudo -nu root <cmd>`, and `sudo --us root <cmd>`: `invoked` returns `root` as the program.
+  The privilege table lists only short value options, and the reading does not take a value letter inside a cluster or a shortened long option.
+  `possible_commands` now also offers `<cmd>`, so a check that a match makes stricter reaches it; a check that reads `invoked` alone does not.
+  Under the catalog `--us` ends the reading, and `sudo` is still refused as the program.
+- `doas -a <style> <cmd>`: `invoked` returns `<style>` as the program, with the same `possible_commands` repair.
+- `env -S '<cmd> <args>'`: read, by `_env_split` and `_env_split_text`, which hold `env`'s option grammar a second time beside `_ENV_VALUE_OPTIONS`.
+  The nested command is reached; the segment's destroyed operands are still empty.
+- `caffeinate -ims rm -rf <dir>`: `invoked` returns `caffeinate`, `possible_commands` returns nothing, and no destroy is read.
 - `rm -- -precious`: no destroyed operand, because `_operands` drops every word that starts with `-`.
-- `doas -a <style> <cmd>`: `<style>` becomes the program name.
-- Three wrapper lists disagree on transparency: `READ_WRAPPERS`, the wrapper set in `invocation`, and `shell_words.command_position`.
-- One `INLINE_CODE_OPTIONS` set serves every interpreter: `bash -e <script>` is read as inline code whose text is the path, and `python3 -e x` as code though python has no `-e`.
-- `reads_stdin_program` covers the shells only.
+- Four wrapper lists disagree on which programs pass a command through: `READ_WRAPPERS`, the wrapper set in `invocation`, `_COMMAND_RUNNERS`, and `shell_words.command_position`.
+- One `INLINE_CODE_OPTIONS` set serves every interpreter that is not a shell: `python3 -e x` is read as code though python has no `-e`.
+  The shells have their own reader, `_shell_code`, so `bash -e <script>` is not read as code.
+- `reads_stdin_program` covers the shells, `su`, and a privilege tool given `-s` or `-i`; a bare `python3` or `node` is not read as taking its program from standard input.
 - `node -p <code>` and `deno eval <code>` yield no program text.
-- `watch -x <cmd> <args>` is joined as `sh -c` text though `-x` runs argv.
-- `uv run --with x python -c <code>` is read because the interpreter scan finds `-c` anywhere, not because `uv run` is read as a launcher.
+- `watch -x <cmd> <args>`: `watch_script` joins the words as `sh -c` text though `-x` runs them as arguments, and `possible_commands` offers both `<cmd> <args>` and `<args>` alone.
+- `uv run --with x python -c <code>` is read because the interpreter scan finds `-c` anywhere in the words, not because `uv run` is read as a launcher.
 - `block-leaks.py` `_subcommand_words` and `bash_commands._after_options` walk options the same way with separate value-option sets, and `block-leaks.py` holds the `op` and `kubectl` grammar beside its policy.
-- `block-sensitive-paths.py` `_write_words` drops every word that starts with `-` and takes the last word as the destination of `cp`, `mv`, and `install`, so `cp -t <dest> <src>` names `<src>`.
-- `block-dangerous-bash.sh` matches `sudo` and `su` by text at the start of a command, so `env sudo`, `/usr/bin/sudo`, and `doas` pass.
-  A later program rule over the walker resolves it.
+- `block-sensitive-paths.py` `_write_words` drops every option word and takes the last word as the destination of `cp`, `mv`, and `install`, so `cp -t <dest> <src>` names `<src>`.
+  The destroy reading names `<dest>` for the same command.
+- `block-dangerous-bash.sh` matches `sudo` and `su` by text at the start of a command, so `env sudo ls`, `/usr/bin/sudo ls`, `nice sudo ls`, `env su -`, and `doas ls` pass it, where `sudo ls` is refused.
+  The privilege refusal over the walker's reading resolves it.

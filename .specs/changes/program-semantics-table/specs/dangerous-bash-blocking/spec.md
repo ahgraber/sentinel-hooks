@@ -9,7 +9,7 @@
 The system SHALL block every Bash command that runs a program as root or as another user, whatever wrapper, path, or nesting carries it.
 
 A command runs a program as another user when any segment, or any command line or shell text read through it as `program-catalog` `WrappersAreReadThrough` requires, invokes a program the catalog states as changing the user it runs as: `sudo`, `su`, `doas`, `pkexec`, `run0`, `runuser`, `setpriv`, and the others the catalog lists.
-A program is matched by its base name, so `/usr/bin/sudo` and a nix store `sudo` are `sudo`.
+A program is matched by its base name, so `/usr/bin/sudo` and `/usr/local/bin/sudo` are `sudo`.
 A command that only looks a privilege tool up, such as `command -v sudo`, does not run it.
 
 Where the reading of a segment ends, the system SHALL block the command when a program the segment may run, as `program-catalog` `AnIncompleteReadingEndsRecognition` counts them, changes the user it runs as.
@@ -38,7 +38,7 @@ Serves: a-wrapper-read-once-holds-everywhere
 #### Scenario: PrivilegeByPath
 
 - **GIVEN** a Bash tool call is intercepted
-- **WHEN** the command runs `/usr/bin/sudo` or a `sudo` held in the nix store
+- **WHEN** the command runs `/usr/bin/sudo`, or a `sudo` at any other path, such as `/usr/local/bin/sudo`
 - **THEN** the command is blocked
 
 #### Scenario: AnotherPrivilegeTool

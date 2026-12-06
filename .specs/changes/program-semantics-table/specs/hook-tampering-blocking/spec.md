@@ -29,6 +29,34 @@ The transparent wrappers are `time`, `timeout`, `stdbuf`, `setsid`, `nice`, and 
 `nohup` is not transparent, because it writes `nohup.out`.
 A read segment that names a guarded path and pipes into such a program hands that path to a command the classifier never sees, so the read is not the whole of what the command does.
 
+A command written across lines SHALL be classified the same way as the same command written on one line.
+
+A here-document SHALL be data only where its reader is a data reader, one of these:
+
+- a recognized read that takes only content from its standard input, never file names, arguments, or a program;
+- `git commit` or `git tag` given `-F -`, `--file -`, or `--file=-`, with no option before the subcommand except `-C`, and with neither `-e` nor `--edit`;
+- `gh pr` or `gh issue` given `--body-file -` or `--body-file=-`;
+- `tee`, whose operands are judged as the writes they are.
+
+The reader SHALL be the first word of its segment, with no assignment and no wrapper before it, in a command with nothing that can change which program a name runs, before or after the reader: a function definition, `hash -p`, an alias, a write to bash's command or alias tables, text run where the reading cannot see it, as `eval`, `trap`, and `source` run it, or a program the reading cannot name, as `$E` names one.
+The reader SHALL NOT pipe its output to another program, whether its own segment pipes, a compound command around it pipes, or it runs as a coprocess.
+A path inside a data body is text, names no file, and is not judged; the command's own words and redirections are judged as they are on one line.
+A here-document read by any other program SHALL be judged as program text handed to it, as text `echo` pipes into a shell is: the command is not recognized, and a guarded or block path inside the body is found.
+
+Data is the exception because the hazard is not limited to shells and interpreters.
+`xargs`, `sudo sh`, `source /dev/stdin`, `awk -f -`, `sed -f -`, `sqlite3`, `git apply`, `patch`, `crontab -`, and a remote shell each act on input whose effects are named only inside the body, and a list of such programs would refuse only the ones it remembered.
+This is the rule `ReadClassifierAdmitsOnlySelfDescribingUtilities` applies to a utility: a command is admitted when its command line states what it does.
+The conditions on the reader close the routes by which a named reader still runs its input, each confirmed on 2026-10-15:
+
+- A pipe hands the body to the next program, as `cat <<EOF | sh` does.
+- `env -S'sh -s' tee` runs a shell that reads the body.
+- `GIT_EDITOR=sh`, `git -c core.editor=sh`, and `git commit -e` open the message in a program that may run it.
+- An assignment such as `PATH=` in the reader's own segment picks which binary runs.
+  An `export PATH=` in an earlier segment changes the shell's state, so the reader after it is not recognized, on one line or across lines.
+- A gh alias or extension may run a shell; gh does not let an alias replace `pr` or `issue`.
+
+If bash would expand any part of a body, the body is an unresolvable word, like any other.
+
 A segment that changes the shell's state for the segments after it SHALL keep every later segment in the same shell from being recognized as a read or a run: a segment that is only an assignment, and a builtin that sets, exports, or unsets a variable, sets a shell option, loads a builtin, binds a name to a program path, defines an alias, or runs a file or text in the current shell.
 The classifier does not judge which variable or name changed, because each change can redirect what a later admitted name runs or how it behaves, and a list of names misses the one it does not hold.
 A change of directory is judged by the paths it moves, as `shell-lexing` `EachSegmentCarriesTheDirectoriesItMayRunIn` requires, and is not such a change.
@@ -78,7 +106,7 @@ Serves: a-wrapper-read-once-holds-everywhere, unknown-reads-as-dangerous
 
 #### Scenario: TextPipedIntoAShellNamingAGuardedPath
 
-- **GIVEN** a Bash tool call pipes text that names a guarded path into a shell, such as `echo 'rm ~/.claude/settings.json' | sh`
+- **GIVEN** a Bash tool call pipes text that names a guarded path into a shell, such as `echo 'rm ~/.claude/settings.json' | sh`, or the same through a group, subshell, or loop on either side of the pipe
 - **WHEN** the command is judged
 - **THEN** the path inside the text is found and the gate applies
 
@@ -108,7 +136,7 @@ Serves: a-wrapper-read-once-holds-everywhere, unknown-reads-as-dangerous
 
 #### Scenario: ReasonNamesTheSyntaxThatStoppedRecognition
 
-- **GIVEN** a Bash tool call that would be a recognized read but for a newline or a substitution or a brace expansion
+- **GIVEN** a Bash tool call that would be a recognized read but for a substitution or a brace expansion
 - **WHEN** the command is gated
 - **THEN** the reason names that syntax
 
@@ -123,6 +151,36 @@ Serves: a-wrapper-read-once-holds-everywhere, unknown-reads-as-dangerous
 - **GIVEN** a Bash tool call is intercepted
 - **WHEN** the command is a recognized read naming a guarded path and a block path
 - **THEN** the decision is `Block`
+
+#### Scenario: AMultiLineReadIsRecognized
+
+- **GIVEN** a Bash tool call whose lines are each a recognized read of a guarded location
+- **WHEN** the command is judged
+- **THEN** the hook exits 0, as it does for the same reads joined by `;`
+
+#### Scenario: AMultiLineCommandReachesItsOneLineVerdict
+
+- **GIVEN** a Bash tool call written across lines
+- **WHEN** the command is judged
+- **THEN** the decision and its reason are the ones the same command on one line reaches
+
+#### Scenario: AHereDocumentReadAsDataIsNotJudged
+
+- **GIVEN** a command whose here-document is read by a recognized read such as `cat`, or by `git commit -F -`, `git tag -F -`, `gh pr` or `gh issue` with `--body-file -`, or `tee`, as the first word of a segment that does not pipe
+- **WHEN** the body names a guarded path as text
+- **THEN** the body is not judged, and the command reaches the verdict its own words and redirections reach
+
+#### Scenario: AHereDocumentReadByAnyOtherProgramIsProgramText
+
+- **GIVEN** a here-document read by a shell, an interpreter, `xargs`, `sudo sh`, `source /dev/stdin`, `sed -f -`, `git apply`, a read that takes file names, arguments, or a program from its input such as `jq -f /dev/stdin`, `strings @/dev/stdin`, or `file -f -`, or any program not named as a data reader
+- **WHEN** the body names a guarded path
+- **THEN** the gate applies, as it does for `bash -c` with the same text, and a block path in the body refuses the command
+
+#### Scenario: ANamedReaderThatMayRunItsInputFallsBack
+
+- **GIVEN** a data reader that pipes into another program, directly or from inside a group, subshell, or loop that pipes, runs as a coprocess, follows a wrapper such as `env -S`, follows an assignment such as `GIT_EDITOR=sh`, shares its command with a function definition, `hash -p`, an alias, a write to `BASH_CMDS`, `eval`, `trap`, or `source`, before or after it in a loop, or is `git` with `-c` or `-e`
+- **WHEN** its here-document names a guarded path
+- **THEN** the gate applies, and a block path in the body refuses the command
 
 #### Scenario: ATransparentWrapperKeepsAReadARead
 
@@ -217,16 +275,23 @@ Both routes need the utility to match each option name exactly.
 A utility that accepts an abbreviation, or the same name in another case, gives a refused option more than one spelling.
 A check over whole tokens misses the spellings it does not list.
 
-A utility SHALL be recognized as admitted only under its bare name or under a path in a trusted system directory: a directory only root can change, `/usr/bin`, `/bin`, `/run/current-system/sw/bin`, and `/etc/profiles/per-user/<user>/bin`.
+A utility SHALL be recognized as admitted only under its bare name or under a path in a trusted system directory: a directory that only root can change and that holds the system's own programs, such as `/usr/bin` and `/bin`.
+The admitted list names each trusted directory, so a platform that keeps its system programs in another directory, as NixOS does, is covered by naming that directory.
 A program at any other path need not be the utility its name suggests.
-A directory the user owns, such as `~/.nix-profile/bin`, `~/.cargo/bin`, or `~/.local/bin`, is not trusted, because the agent runs as the user and can place a program there.
-A path directly in the nix store is not trusted, because any build can place a program of any name there.
+A directory the user owns, such as `~/.local/bin` or `~/.cargo/bin`, is not trusted, because the agent runs as the user and can place a program there.
+A directory that any package build can add a program to under any name, such as a content-addressed package store, is not trusted, though only root can change it.
 
 A bare name resolves through `PATH` when the command runs, and `PATH` can hold a directory the agent can write ahead of the trusted ones.
 The classifier does not resolve a bare name, because the hook cannot see the shell's `PATH`, functions, or a program an earlier segment of the same command places.
 A program the agent places and runs does what the command text does not show, under any name; the operating-system sandbox, not this classifier, bounds it.
 
 Ripgrep is admitted under both routes: its options that run a program are refused, and `--no-config` must come first.
+
+`git` SHALL be admitted for its subcommands that only read: `diff`, `show`, `log`, `blame`, `grep`, and `status`.
+A program that Git's configuration names, such as an external diff program, a textconv filter, or a pager, is an outside source that no option of these subcommands turns off as a whole.
+It does not bar admission, because it does not depend on the path the command names: the same configuration runs the same program for `git diff` with no path, which names no guarded location and is not gated, so a gate on the form that names one stops nothing.
+The command line itself SHALL NOT choose a program or write a file.
+A `git` command that sets configuration with `-c` or `--config-env`, that follows an assignment to a Git environment variable, or that carries an option the catalog states as running a program or writing a file, such as `--output` or `git grep --open-files-in-pager`, SHALL NOT be recognized as a read.
 
 Serves: every-argument-has-a-stated-effect, unknown-reads-as-dangerous
 
@@ -299,7 +364,31 @@ Serves: every-argument-has-a-stated-effect, unknown-reads-as-dangerous
 #### Scenario: AUtilityDirectlyInTheStore
 
 - **GIVEN** a Bash tool call names guarded locations alone
-- **WHEN** the command runs a program named `cat` by a path directly in the nix store
+- **WHEN** the command runs a program named `cat` by a path directly in a package store that any build can add to, such as `/nix/store/<hash>-<name>/bin/cat`
+- **THEN** the command is not recognized as a read
+
+#### Scenario: AGitReadOfAGuardedFile
+
+- **GIVEN** a Bash tool call names guarded locations alone
+- **WHEN** the command is `git diff -- <file>`, `git log -- <file>`, `git blame <file>`, or `git show HEAD:<file>`
+- **THEN** the command is recognized as a read
+
+#### Scenario: AGitReadThatChoosesAProgram
+
+- **GIVEN** a Bash tool call names guarded locations alone
+- **WHEN** the command is `git -c core.pager=<program> log -- <file>`, `GIT_EXTERNAL_DIFF=<program> git diff -- <file>`, or `git grep --open-files-in-pager=<program> <pattern> -- <file>`
+- **THEN** the command is not recognized as a read
+
+#### Scenario: AGitReadThatWritesAFile
+
+- **GIVEN** a Bash tool call names guarded locations alone
+- **WHEN** the command is `git diff --output=<file>`
+- **THEN** the command is not recognized as a read
+
+#### Scenario: AGitSubcommandThatChangesTheWorkTree
+
+- **GIVEN** a Bash tool call names guarded locations alone
+- **WHEN** the command is `git checkout -- <file>` or `git restore <file>`
 - **THEN** the command is not recognized as a read
 
 #### Scenario: AHiddenInputThatChangesOnlyPresentation
@@ -313,6 +402,7 @@ Serves: every-argument-has-a-stated-effect, unknown-reads-as-dangerous
 > Previously: the gate knew the operation from a fixed list of programs read through one privilege wrapper and one execution wrapper, so a deeper or reordered wrapper, or an operand after `--`, passed; every ancestor, the enforcement floor's included, was asked about; a command `xargs` built passed even for a target its text shows.
 
 The system SHALL gate an operation that removes, renames, or replaces a directory holding a declared location, or changes its permissions, owner, or attributes.
+A directory that holds only a location the guard finds at runtime, such as the running plugin directory or the target of a link in a plugin install location, is not gated for that reason; such a location is protected as itself.
 
 A declaration names a directory and protects what is inside it.
 It does not protect the path to it, so `rm -rf ~/.pi` takes away the declared `~/.pi/agent/` while no word equals or falls inside any declaration.
@@ -339,15 +429,15 @@ So does a branch switch, which changes every tracked file.
 A command assembled at run time, such as one `xargs` builds, passes only for the targets that come from its input; a program and a target the command text shows, such as `xargs -a <file> rm -rf <dir>`, SHALL be judged as any other.
 
 Where the directory holds an enforcement-floor location, the system SHALL refuse the operation on every agent, with a reason that tells the user to run the command in their own terminal, instead of asking.
-Every agent runs its hooks through links into the repository, so removing the hook sources turns the guardrails off for every agent at once, and an ask is what a fatigued user approves.
+Each harness runs its hooks from the copy of the plugin installed beneath such a location, so removing the directory turns the guardrails off for every harness installed beneath it, and an ask is what a fatigued user approves.
 A directory that holds only guarded locations is asked about, with a reason that names the declared locations the operation would remove; editing a single file on the floor stays an ask.
 
 The floor refusal SHALL NOT depend on the program catalog alone.
 A segment that invokes `rm`, `rmdir`, `mv`, `shred`, `trash`, `unlink`, or `find` with `-delete` or an execution action, by base name and through any wrapper the text shows, and that names a path enclosing an enforcement-floor location, SHALL be refused whatever the catalog reading holds, so a valid but wrong entry cannot remove the refusal.
 An operand of such a segment that cannot be resolved to a definite path, where the floor location could lie beneath it, SHALL be refused on every agent rather than asked about.
 
-The floor refusal closes the direct removal of the hook sources.
-It does not cover a branch switch or a reset to a commit without them, which the command text cannot show.
+The floor refusal closes the direct removal of an installed copy.
+It does not cover an operation that empties a copy without naming it, such as a branch switch or a reset in a copy installed from git, which the command text cannot show.
 
 Serves: a-wrapper-read-once-holds-everywhere, every-argument-has-a-stated-effect
 
@@ -431,7 +521,7 @@ Serves: a-wrapper-read-once-holds-everywhere, every-argument-has-a-stated-effect
 
 #### Scenario: AnAncestorOfTheFloorIsRemoved
 
-- **GIVEN** a directory that holds an enforcement-floor location, such as `{repo}/modules`
+- **GIVEN** a directory that holds an enforcement-floor location, such as `~/.claude`, which holds `~/.claude/plugins/`
 - **WHEN** a command removes, renames, or replaces it
 - **THEN** the hook refuses it on every agent, and the reason tells the user to run it in their own terminal
 

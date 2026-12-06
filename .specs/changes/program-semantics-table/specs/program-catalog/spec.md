@@ -137,7 +137,7 @@ Serves: every-argument-has-a-stated-effect, a-wrapper-read-once-holds-everywhere
 For any segment in which a cataloged program runs a command line it receives, the reading SHALL include the reading of that command line, in the context the wrapper gives it, to any depth up to a fixed bound, and whatever the order of the wrappers.
 Shell text a program runs SHALL be lexed as `shell-lexing` requires and read the same way.
 
-A program spelled with a path SHALL be read by the catalog entry for its base name, so `/usr/bin/sudo` and a nix store `sudo` are `sudo`.
+A program spelled with a path SHALL be read by the catalog entry for its base name, so `/usr/bin/sudo` and `/usr/local/bin/sudo` are `sudo`.
 The spelling SHALL be kept with the reading.
 
 Serves: a-wrapper-read-once-holds-everywhere
@@ -392,7 +392,7 @@ Serves: unknown-reads-as-dangerous
 
 ### Requirement: TheCatalogIsCheckedAgainstItsUsers
 
-The catalog SHALL be validated by the flake checks: every entry parses, uses only the fields and effects the schema defines, every alias and shared grammar reaches an existing entry, no chain of shared grammars returns to an entry it started from, no name is claimed by two entries, and no entry defines one option spelling twice for one implementation.
+The catalog SHALL be validated by the repository's checks: every entry parses, uses only the fields and effects the schema defines, every alias and shared grammar reaches an existing entry, no chain of shared grammars returns to an entry it started from, no name is claimed by two entries, and no entry defines one option spelling twice for one implementation.
 
 Every program the read classifier admits, every wrapper it treats as transparent, every program a refusal rule names, and every program in the catalog's declared coverage SHALL have a valid entry.
 The declared coverage holds the privilege tools, wrappers, launchers, interpreters, and shells this change names.
@@ -406,25 +406,25 @@ Serves: every-argument-has-a-stated-effect, unknown-reads-as-dangerous
 #### Scenario: AnEntryWithAnUndefinedEffect
 
 - **GIVEN** an entry that names an effect the schema does not define
-- **WHEN** the flake checks run
+- **WHEN** the repository's checks run
 - **THEN** they fail and name the entry
 
 #### Scenario: AnAdmittedProgramWithoutAnEntry
 
 - **GIVEN** a program the read classifier admits
 - **WHEN** the catalog has no valid entry for it
-- **THEN** the flake checks fail
+- **THEN** the repository's checks fail
 
 #### Scenario: SharedGrammarsThatFormACycle
 
 - **GIVEN** two entries that each take their grammar from the other
-- **WHEN** the flake checks run
+- **WHEN** the repository's checks run
 - **THEN** they fail and name both entries
 
 #### Scenario: AnEntryWithoutAVerificationRecord
 
 - **GIVEN** an entry with no verification result for an implementation it covers
-- **WHEN** the flake checks run
+- **WHEN** the repository's checks run
 - **THEN** they fail and name the entry and the implementation
 
 ### Requirement: NoRecognitionIsLostInTheMove
@@ -442,7 +442,7 @@ Serves: unknown-reads-as-dangerous
 #### Scenario: AProgramRecognizedBeforeTheMove
 
 - **GIVEN** a program the ancestor gate judged before the catalog, such as `ditto` or `setfacl`
-- **WHEN** the flake checks run
+- **WHEN** the repository's checks run
 - **THEN** they fail unless the catalog holds a valid entry that states its write, delete, or permission effects
 
 #### Scenario: ARefusedOptionRecognizedBeforeTheMove

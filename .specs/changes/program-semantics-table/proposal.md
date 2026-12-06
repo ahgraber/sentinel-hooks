@@ -2,26 +2,31 @@
 
 Status: draft.
 The schema is settled, with the additions a ten-program pilot audit found on 2026-10-16; the full audit has not started.
-This change has no delta specs, design, or tasks yet.
+The delta specs, design, and tasks were brought up to the code and the baseline specs at `2b9e823` on 2026-12-06.
 
 ## Intent
 
 The hooks read a Bash command through the shared lexer, then ask what the program in command position does with its arguments: which words it reads, writes, or deletes, and which words it runs as a command, a script, or inline code.
-That knowledge is spread across `bash_commands.py`, `block-sensitive-paths.py`, `block-leaks.py`, and `block-hook-tampering.py` as separate sets, dicts, and functions, and the copies disagree.
+That knowledge is spread across `bash_commands.py`, `block-sensitive-paths.py`, `block-leaks.py`, `block-hook-tampering.py`, `harness_commands.py`, and `shell_words.py` as separate sets, dicts, and functions, and the copies disagree.
 
-Probes on 2026-10-16 found forms the hooks judge wrongly:
+Probes on 2026-10-16, run again on 2026-12-06 at `2b9e823`, found forms the hooks judge wrongly:
 
 - `env sudo rm -rf <dir>`: `invoked` finds `rm`, but `destroyed_operands` finds nothing, because it strips one privilege wrapper and one execution wrapper instead of repeating as `invoked` does.
-- `sudo --user root <cmd>` and `sudo -nu root <cmd>`: `invoked` returns `root` as the program.
-  The privilege table lists only short options that take a value, and the walker does not read a value letter inside a cluster.
-- `env -S '<cmd> <args>'`: the whole quoted string becomes the program name.
+- `sudo --user root <cmd>`, `sudo -nu root <cmd>`, `doas -a <style> <cmd>`, and `env --chd <dir> <cmd>`: `invoked` returns the option's value as the program.
+  Each wrapper table lists only some of the options that take a value, and no walker reads a value letter inside a cluster.
 - `caffeinate -ims rm -rf <dir>`: no hook knows that `caffeinate` runs a command, so the destroy is not seen.
 - `rm -- -precious`: no destroyed operand, because every word that starts with `-` is read as an option, including words after `--`.
-- `bash -e <script>` is read as inline code whose text is the script path; one option set serves every interpreter.
-- `doas -a <style> <cmd>` takes `<style>` as the program.
+- `python3 -e <text>` is read as inline code, though `python3` has no `-e`; one option set serves every interpreter that is not a shell.
+- `node -p <code>` and `deno eval <code>` yield no program text.
 - `watch -x <cmd>` is joined as `sh -c` text, though `-x` runs its arguments as argv.
+- `cp -t <dest> <src>`: the sensitive-path hook names `<src>` as the destination, because it sets aside every word that starts with `-` and takes the last word.
 
 Each gap has the same cause: the hooks hold a partial, hand-written grammar for each program they know, and none for the rest.
+
+The code shows the same cause in the repairs made so far.
+`possible_commands` answers the misread option values by treating every later word as a possible program, for the hooks that refuse on a match.
+`_env_split` reads `env -S`, `_shell_code` reads a shell's `-c`, `_git_record_sink` reads `git commit -F -`, and `harness_commands.py` reads `env -u` and `env -i` again with its own option set.
+Each repair is one more grammar for one program in one place, and the readings that a match makes looser, the read classifier and the destroy reading, get none of them.
 
 ## User Stories
 
@@ -48,30 +53,40 @@ North star: "degradation keeps the user in control"; a row the catalog lacks or 
 
 **In scope:**
 
-- A program catalog, one file per program under `hooks/programs/`, that types each program's options, operands, and subcommands by effect.
+- A program catalog, one file per program under `plugins/sentinel/hooks/programs/`, that types each program's options, operands, and subcommands by effect.
   The schema is in `draft-table.md`.
   The catalog holds no policy: it never says what is refused, asked about, or allowed.
 - Coverage: privilege tools, passthrough wrappers, launchers, interpreters and shells, Bash and zsh builtins that run or read, the POSIX utilities, GNU coreutils, findutils, diffutils, and util-linux, the macOS and BSD counterparts, and common tools such as `rg`, `fd`, `jq`, `git`, `curl`, and `kubectl`.
   Privilege tools include `sudo`, `doas`, `su`, `runuser`, `pkexec`, `run0`, `setpriv`, `chroot`, `systemd-run`, and macOS `osascript ... with administrator privileges`.
 - An audit that writes the rows from primary sources: man pages and `--help` output for each implementation, and the distribution manual archives for Debian, Ubuntu, Fedora, RHEL, Arch, and BusyBox.
   Fig completion specs (MIT) and Tracekit's wrapper and launcher tables (MIT) seed rows; GTFOBins is a checklist of programs that run commands or touch files, not a copy source.
-- One argument walker over the catalog, which replaces `invocation`, `invoked`, `_strip_privilege`, `_su_code`, `_privileged_shell`, `_inline_code`, `launched_arguments`, `watch_script`, `_after_options`, `_operands`, `_option_value`, and the per-program extractors behind `destroyed_operands`.
+- One argument walker over the catalog, which replaces every place a hook module reads a program's own arguments.
+  In `bash_commands.py` these are the wrapper and privilege readers (`invocation`, `invoked`, `_strip_privilege`, `possible_commands`, and the `env` option helpers), the program-text readers (`own_program_text`, `_shell_code`, `_inline_code`, `_su_code`, `_privileged_shell`, `reads_stdin_program`), the launcher readers (`launched_arguments`, `watch_script`, `_after_options`), the option helpers (`_operands`, `_option_value`), the per-program extractors behind `destroyed_operands`, the name-binding reader `rebinds_command`, and the here-document sink readers (`_git_record_sink` and the `gh` and `tee` forms beside it).
+  Outside it these are `_subcommand_words` and the `op` and `kubectl` option sets in `block-leaks.py`, `_env_removals` in `harness_commands.py`, and `_programs` and `_write_words` in `block-sensitive-paths.py`.
+  `Nesting` stays as the view the refusing hooks read, and the walker's nested readings and stop rule supply what `_NestingWalk` and `possible_commands` compute today.
+  `shell_words.command_position` stays in the lexer, which needs it to follow `cd`; it reads `command` and `builtin` only, and a test holds it to the catalog's entries for both.
 - Every reader of the lexer's `option` kind moves to the walker in this change: `bash_commands.py`, `block-hook-tampering.py`, `block-sensitive-paths.py`, and `block-leaks.py`.
   The lexer keeps the kind as a hint; no consumer decides an operand from it.
 - The read classifier and the destroy reading move onto catalog effects.
-  `WRITE_OPTIONS`, `REQUIRED_FIRST_OPTION`, `_OPERAND_EXTRACTORS`, and `_write_words` are replaced by catalog lookups; `READ_ONLY_UTILITIES` becomes the admitted list described below.
+  `WRITE_OPTIONS`, `REQUIRED_FIRST_OPTION`, `RESPONSE_FILE_UTILITIES`, the `jq` module check, `_OPERAND_EXTRACTORS`, and `_write_words` are replaced by catalog lookups; `READ_ONLY_UTILITIES` becomes the admitted list described below, and `DATA_READERS` and the record sinks become entries of that list.
   `block-sensitive-paths.py` `READ_CMDS` stays a policy list: it decides which segments the broad check of `BlockBashReadFromZeroAccessPath` covers, and replacing it with every program whose row reads a file would widen that check to nearly every program.
   The set of utilities admitted as reads stays an explicit list, a policy decision under `ReadClassifierAdmitsOnlySelfDescribingUtilities`.
   Each entry names a program, the options it refuses, and the options that neutralize its hidden inputs, as `--no-config` neutralizes `rg`'s.
-  A command is read-only when its program is listed, its invocation finds only `path-read` and `value` effects, and it carries no refused option.
+  A command is read-only when its program is listed, its invocation finds only `path-read`, `path-load`, and `value` effects, and it carries no refused option.
   A test fails when a listed program's row holds an effect beyond those that no refused option covers, or a hidden input that no neutralizing option covers: a complete row keeps `rg --pre` and `find -exec`, and the list refuses them.
   A catalog error alone therefore never admits a program; the destroy reading and the leak check consume catalog effects directly, where a new row only adds coverage.
-- A program spelled with a path reaches the row of its base name, so `/usr/bin/sudo` and a nix store `sudo` meet every rule `sudo` meets.
-  The read exemption is narrower: it applies to a bare name, or to a path in a trusted system directory (`/usr/bin`, `/bin`, `/run/current-system/sw/bin`, and `/etc/profiles/per-user/<user>/bin`: directories only root can change).
-  A directory the user owns, such as `~/.nix-profile/bin` or `~/.cargo/bin`, is not trusted, because the agent runs as the user.
+- Read admission for `git`: the subcommands that only read, such as `diff`, `show`, `log`, `grep`, and `blame`, are admitted as reads, so `git diff -- <guarded file>` proceeds without a prompt.
+  Today the tamper hook asks on it, because `git` is not an admitted reader, while `git diff -- <dir>/`, a bare `git diff`, and `git show HEAD:<path>` show the same content without a prompt.
+  The admitted subcommands are `diff`, `show`, `log`, `blame`, `grep`, and `status`.
+  A command line that chooses a program or writes a file is not a read: `-c`, `--config-env`, an assignment such as `GIT_EXTERNAL_DIFF=<program>`, `--output`, and `git grep --open-files-in-pager`.
+  A program that Git's configuration names, such as an external diff program or a pager, does not bar admission: it runs the same for `git diff` with no path, which is not gated.
+- A program spelled with a path reaches the row of its base name, so `/usr/bin/sudo` and `/usr/local/bin/sudo` meet every rule `sudo` meets.
+  The read exemption is narrower: it applies to a bare name, or to a path in a trusted system directory: one that only root can change and that holds the system's own programs, such as `/usr/bin` and `/bin`.
+  The admitted list names each trusted directory, so a platform that keeps its system programs elsewhere, as NixOS does, is covered by naming that directory.
+  A directory the user owns, such as `~/.local/bin` or `~/.cargo/bin`, is not trusted, because the agent runs as the user.
   A bare name is admitted as today and is not resolved: on this Mac `~/.cargo/bin`, which Claude Code's sandbox lets the agent write, precedes `/usr/bin` on `PATH`, so bare `column` can run a program the agent placed.
   That is a limit of every command-text hook; the sandbox's write list is where it can be closed.
-  A path directly in the nix store is not trusted, because any build can place a program of any name there.
+  A directory that any package build can add a program to under any name, such as a content-addressed package store, is not trusted, though only root can change it.
   The trusted-directory rule applies to each transparent wrapper as well as to the reader.
   `/project/bin/cat` is not admitted as a read.
 - A program the catalog does not list is reported: a warning at each use on agents that can show one, and a count with a report file at session start.
@@ -79,8 +94,10 @@ North star: "degradation keeps the user in control"; a row the catalog lacks or 
 - `dangerous-bash-blocking` `BlockPrivilegeEscalation` is enforced over the reading: a Python hook that reads every Bash command refuses any command that invokes a program with a privilege effect, at any nesting depth and under any spelling of its path.
   `block-dangerous-bash.sh` keeps its text match as a backstop.
   A lookup such as `command -v sudo` does not invoke `sudo`.
-- A verdict table under `tests/`, checked in before code moves, with each probe form above as a failing row.
-- A flake check that validates the catalog, and cross-validation tests that compare rows against the installed binaries' `--help` output.
+- A verdict table under `tests/shared/`, checked in before code moves, with each probe form above as a failing row.
+- An experiment that reads each corpus input with `shfmt --to-json` from mvdan/sh beside the lexer and Bash, and, if it finds disagreements the present tests miss, a test that holds the lexer to it where `shfmt` is installed.
+  No hook runs `shfmt`, and no user needs it.
+- A repository check that validates the catalog, and cross-validation tests that compare rows against the installed binaries' `--help` output.
 
 **Out of scope:**
 
@@ -104,7 +121,7 @@ North star: "degradation keeps the user in control"; a row the catalog lacks or 
 - A reading is a set of effects, each with its target and its context: the directory it resolves in, the environment it runs with, and the nested command it belongs to.
   No effect is dropped because another is more severe: `sed -i -e p <file>` runs `sed` code and writes `<file>`, and each hook judges the effects its policy covers.
 - GNU and BSD spellings live in one row, each option tagged with the implementations that accept it.
-  The platform does not decide the implementation: a Mac with nix tools on `PATH` runs GNU `rm`, and Claude Code's shell runs a built-in `bfs` for `find`.
+  The platform does not decide the implementation: a Mac with GNU tools ahead of the system's on `PATH` runs GNU `rm`, and Claude Code's shell runs a built-in `bfs` for `find`.
   Where implementations disagree, the walker reads the command under each and keeps the union of the effects.
 - Launchers that build arguments at run time (`xargs`, `find -exec`, `parallel`) keep the status `_builder` gives them today: the words they run are not on the command line, so the reading records unknown arguments and the directory each child runs in.
 - Assignments, leading or given to `env`, stay in the reading; `env --env0-from <file>` replaces the environment, an effect of its own.
@@ -120,21 +137,25 @@ North star: "degradation keeps the user in control"; a row the catalog lacks or 
   It reaches `Block` on an error judging a call, under `ErrorHandlingByDamagePotential`, so a walker error would refuse that command on every agent; `ReadingACommandNeverFails` turns every such fault into an ended recognition instead.
   An import failure of the walker or the catalog makes the hook fail at startup, which at least one agent encodes as a refusal of every Bash call.
   `single-command-rule-engine` reworks the same hook, and the change that lands second merges into the other's form of it.
-  `session-policy-checks.py`, today a check of the shell pin and the manifest, also validates the catalog and writes the uncataloged list under `$XDG_STATE_HOME/ai-hooks/`, its first write; session start judges no tool call, so `NoSideEffects` does not bind it.
-- `bash_commands.py`, `block-hook-tampering.py`, `block-sensitive-paths.py`, and `block-leaks.py` are refactored within their roles.
-  `shell_words.py`, `block-dangerous-bash.sh`, the registrations, the Copilot adapter, and Pi's dispatcher do not change.
+  `session-policy-checks.py`, today a check of the shell pin, the policy files, and the harness settings, also validates the catalog and writes the uncataloged list under `$XDG_STATE_HOME/sentinel/`, its first write; session start judges no tool call, so `NoSideEffects` does not bind it.
+- `bash_commands.py`, `block-hook-tampering.py`, `block-sensitive-paths.py`, `block-leaks.py`, and `harness_commands.py` are refactored within their roles.
+  `block-dangerous-bash.sh`, the registrations, the Copilot adapter, and Pi's dispatcher do not change; `shell_words.py` changes only if the name-binding and state-change marks move into the lexer's segment.
 - No manifest changes.
-  The new policy and data files, `hooks/programs/` and `hooks/read-admission.toml`, sit under `plugins/sentinel/hooks/`, which the manifest already declares as enforcement floor, so an agent's edit to them asks.
-- `hooks.nix` links each top-level entry of `hooks/` into every agent's hook directory from a listing taken when the configuration builds.
-  A new file or directory reaches the agents only after a home-manager switch; an edit to an existing file is live at once, as today.
-  A hook that finds a data file from its own script's location would look in the agent's hook directory, where a new file is absent until that switch, so data files are located relative to the module that reads them.
+  The new policy and data files, `programs/` and `read-admission.toml`, sit under `plugins/sentinel/hooks/`.
+  `guarded-surface` `InstalledEnforcementIsInTheFloor` puts every installed copy of the plugin, and the copy a harness loads in place, on the enforcement floor, so an agent's edit to the catalog a harness runs asks.
+  A checkout that no harness runs is not on the floor: an edit there is ordinary development, and it reaches a user only through review and a release.
+- The catalog ships inside the plugin, as `plugin-distribution` `ThePluginIsSelfContained` requires, and each hook reads the catalog of the installed copy it runs from.
+  Data files are located relative to the module that reads them, as `guarded-paths.toml` and `tool-vocabulary.toml` are.
+  A corrected or added entry reaches a user with the next plugin release, not when it is committed.
+  Until then, a tool option newer than the installed catalog ends the reading, so the user sees asks, not passes, and cannot repair the entry themselves short of editing the installed copy, which asks.
+  This makes the first audit's coverage, and the release cadence after a tool update, part of how much friction the change adds.
 - Moving every reader of the `option` kind changes some verdicts in `guarded-path-cases.json` and `sensitive-path-cases.json`.
   Each changed verdict is reviewed as a behavior change, and the Pi suite runs the same tables.
-- The catalog is one TOML file per program under `hooks/programs/`, with an alias index, loaded by a `program_catalog.py` module that `bash_commands` and `session-policy-checks.py` share.
+- The catalog is one TOML file per program under `plugins/sentinel/hooks/programs/`, with an alias index, loaded by a `program_catalog.py` module that `bash_commands` and `session-policy-checks.py` share.
   A hook loads only the rows a command names.
   The ten pilot rows parse in 6.6 ms together; one file for 350 programs at that density would cost up to about 230 ms in every hook process that reads a Bash command.
-  SQLite would be as fast but would put a binary file under review, and a build step that generated it would leave the live file behind the source.
-- The hooks read the catalog through a repository symlink, so an edit takes effect on the next tool call and the flake check cannot stop it first.
+  SQLite would be as fast but would put a binary file under review, and a build step that generated it would add a step between the source and the plugin a harness installs.
+- A hook validates each entry it reaches as the entry is on disk, because an installed copy can be damaged, half updated, or edited after an approved prompt, and the repository's checks see only what a release ships.
   An invalid row disables only its program, which each hook then treats as unrecognized, as it does today.
   A row reached through `aliases` or a reused spec is invalid with it.
   A hook validates only the rows a command reaches, the alias index included, so a broken file a command does not reach changes nothing for that command.
@@ -153,15 +174,57 @@ North star: "degradation keeps the user in control"; a row the catalog lacks or 
 
 ## Dependencies
 
-- `credential-store-handoff` is archived; its tests in `tests/test_invoked_program.py` become verdict-table rows.
+- `credential-store-handoff` is archived; its tests in `tests/shared/test_invoked_program.py` become verdict-table rows.
 - `recursive-credential-read-refusal` applies after this change: its recursive readers become catalog rows instead of a fourth table.
 - `single-command-rule-engine` is independent in order but shares `dangerous-bash-blocking`.
   This change owns `BlockPrivilegeEscalation`; that change's proposal records the hand-off, and its remaining command rules may render from the walker.
-- `multi-line-command-lexing` is independent: it changes what the lexer produces, and the walker reads that output.
-  It shares `sensitive-path-blocking` with this change.
-- `ORDER.md` lists this change before `recursive-credential-read-refusal`, and the two shared specs.
+- `multi-line-command-lexing` is archived.
+  It changed `hook-tampering-blocking` `UnrecognizedCommandsAreGated` and `shell-lexing` `EveryWordHasAKind`, which this change also modifies, so both delta requirements were copied again from the synced baseline (`design.md`, Spec Changes).
+  Its here-document readers and record sinks are program grammar this change moves into the admitted list.
+- `standalone-plugin-distribution` is archived; `hook-tampering-blocking` `ADestructiveOperationOnAnAncestorReachesTheUser` carries its sentence on locations the guard finds at runtime.
+- `trust-store-reads` is proposed (commit `b9ca94d` on `main`) and is expected to land first.
+  This change extends one requirement it adds, `sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration`, and `ORDER.md` records that.
+  It edits `_bash_refusal` in `block-sensitive-paths.py` and the egress path rule in `block-leaks.py`, which this change builds on.
+  Its verdicts for a command that names a trust store join this change's verdict cases.
+  As that requirement stands, a trust store the user can change is excused for no tool.
+  This change adds the one exception: a tool that only loads the trust store (Resolved Questions, 2026-12-06).
+  The delta for that requirement is written after `trust-store-reads` is synced, from the baseline text.
+- `ORDER.md` lists this change before `recursive-credential-read-refusal` and `script-content-judging`.
+
+## Open Questions
+
+None.
 
 ## Resolved Questions
+
+- 2026-12-06 The change is brought up to `main` at `2b9e823` before any code moves: the scope names every program-grammar holder in the hook modules, not only those present on 2026-10-16.
+  Decided with the user.
+
+- 2026-12-06 Read admission for `git` is in scope of this change, and `git` is handled as any other program in the catalog: its reading subcommands are admitted, with no separate review step.
+  This replaces the deferral of 2026-10-07.
+  Decided with the user.
+
+- 2026-12-06 Shell-state changes and here-documents: the rule of 2026-10-17 covers a here-document reader, so after `export`, `source`, or another state change in the same command, a here-document body is judged as program text, not as data.
+  This gives up the unprompted run of `export NAME=value` followed by `cat <<EOF` where the body names a guarded or block path.
+  Decided with the user.
+
+- 2026-12-06 Trust stores: a command may name a trust store that the user can change when the catalog shows that only the tool reads it and the tool only reads it, so the contents do not reach the agent.
+  The catalog gains the effect `path-load` for a file a program reads for its own use and does not copy to its output.
+  `curl --cacert <bundle>` and `uv pip install --cert <bundle>` proceed; `openssl x509 -in <bundle>` and `cat <bundle>` are judged as before, because each prints the file.
+  The condition extends `sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration`, which `trust-store-reads` adds and which excuses no tool on a trust store the user can change.
+  This replaces an answer given earlier the same day, which left the rule out.
+  Decided with the user.
+
+- 2026-12-06 Existing tools: the lexer and the catalog stay Sentinel's own.
+  mvdan/sh becomes a test oracle for the lexer in this change, if an experiment shows that it finds disagreements with Bash that the present tests miss.
+  The catalog is written as planned, and its rows and method draw on other projects where they help: Tracekit's arity tables generated from upstream source, `bash-classify`, and `nah`.
+  Decided with the user.
+
+- 2026-12-06 Platform wording: a rule is stated for any Linux or macOS system, with standard paths as its examples, and a platform that differs, as NixOS does, is covered by the rule and not named in it.
+  Decided with the user.
+
+- 2026-12-06 The catalog is validated by the repository's checks, the test suites and the pre-commit hooks, and the change describes Sentinel as the plugin each harness installs.
+  Decided with the user.
 
 - 2026-10-17 Corrected parses: a verdict that a misparse made stricter than its baseline requirement states is a bug, and the corrected verdict is a spec correction, not a loosening.
   `bash -e <existing exec-through script>` proceeds, as `UnrecognizedCommandsAreGated` already requires for a recognized run of an exec-through program; today's gate comes from reading `-e` as inline code.
