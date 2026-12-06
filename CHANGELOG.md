@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
 ### Changed
 
 - Write each Codex hook command with `~` for the home directory, so one `hooks.json` shared between computers with different home directories runs Sentinel's hooks on each; run `install-hooks.py` once after the update, and trust the hooks again in `/hooks` if Codex asks.
@@ -32,4 +34,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install Sentinel's hooks into Codex with `harnesses/codex/install-hooks.py`, because Codex does not run hooks from plugins in the standard plugin format.
 
 [0.1.0]: https://github.com/ahgraber/sentinel-hooks/releases/tag/plugin-v0.1.0
-[unreleased]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.0...HEAD
+[0.1.1]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.0...plugin-v0.1.1
+[unreleased]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.1...HEAD

@@ -1,6 +1,6 @@
 {
   "name": "sentinel-hooks",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Defense-in-depth guardrail hooks for coding agents.",
   "keywords": ["pi-package"],
   "pi": {
