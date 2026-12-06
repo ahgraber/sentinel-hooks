@@ -61,6 +61,7 @@ keypair = "keypair"
 raison = "raison"
 ba = "ba"
 autonymous = "autonymous"
+certifi = "certifi"  # the Python CA-bundle package
 
 ## Specific rules for lockfiles
 [type.lock]
