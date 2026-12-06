@@ -265,3 +265,20 @@ shell_words._lex ────────── segments with word kinds; "here-
   **Source:** `AHereDocumentIsDataOnlyForNamedReaders`, and the verification report of 2026-10-22.
   **Rationale:** `{ cat <<'EOF' … } | sh` and `cat() { sh; }` before a `cat` here-document each turned a data body into a program, and `{ echo …; } | sh` hid piped text from the baseline scenario; reviews on 2026-10-23 found a rebinding after the reader in a loop, inside `eval` or `trap`, and through `BASH_CMDS` did the same.
   **Approved by user:** 2026-10-22, and the whole-command rule on 2026-10-23
+- **Change:** `sensitive-path-blocking` `BlockBashReadFromZeroAccessPath`: restore the sentence that a read utility is recognized by its exact name in any word, and whatever the case of its name where it is the program a segment runs or a program that `xargs` or `find -exec` launches.
+  **Source:** `standalone-plugin-distribution`, which added the sentence to the baseline after this change copied the requirement, and the verification report of 2026-12-05.
+  **Rationale:** this change does not remove the rule; without the sentence, the sync replaces the requirement and deletes the rule from the baseline.
+  **Approved by user:** 2026-12-05
+
+## Verification Overrides
+
+- **Finding:** No proposal commit exists: the history was squashed into `2a7b5d5` on 2026-11-28, and the spec-drift check could not run (verify run `2026-12-05-193023-32fbd59-dirty`).
+  **Stage:** `verify`.
+  **Reason:** the commits before 2026-11-28 are gone and cannot be restored, so no later run can compare the delta specs with the text of the proposal commit.
+  The delta specs are unchanged since `2a7b5d5`, and each edit that § Spec Changes records has a dated approval.
+  **Constraints:** the override covers only spec edits made before `2a7b5d5`.
+  The spec-drift check runs against `2a7b5d5` for every later edit, and a later edit without its record blocks sync.
+  The override covers no other finding of the run.
+  **Follow-up task:** Compare each requirement and scenario in the three delta specs with the baseline specs and with the records in `design.md` § Decisions and § Spec Changes, and give the user each difference that has no record.
+  **Approved by:** user.
+  **Recorded:** 2026-12-05

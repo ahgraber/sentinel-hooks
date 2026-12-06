@@ -217,6 +217,7 @@ Read-from-path forms in Bash include:
 - A recognized read command (`cat`, `head`, `grep`, `sed`, `awk`, `jq`, `sort`, `source`, `openssl`, `tar`, `unzip`, `install`, an editor, ...) in a segment that also contains a zero-access word
 - Input redirection (`<`, `0<`, `$(< file)`, `mapfile`/`read < file`) from a zero-access path
 - `dd if=` a zero-access path
+- A value a `for` or `select` loop passes to its body through the loop variable, whatever program the body runs
 
 #### Scenario: CatEnvFile
 
@@ -282,6 +283,12 @@ Read-from-path forms in Bash include:
 
 - **GIVEN** a Bash tool call is intercepted
 - **WHEN** a read command receives an unresolvable word that holds a zero-access path
+- **THEN** the hook exits 2
+
+#### Scenario: AZeroAccessPathALoopPassesToItsBody
+
+- **GIVEN** a Bash tool call is intercepted
+- **WHEN** a loop passes a zero-access path to its body through the loop variable (e.g. `for f in id_rsa; do cat "$f"; done`)
 - **THEN** the hook exits 2
 
 ### Requirement: BashReadBestEffort
@@ -471,3 +478,52 @@ A Bash command naming such a file is judged by the Bash read rules alone.
 - **GIVEN** an agent that cannot show a prompt for the tool
 - **WHEN** a call reaches this ask
 - **THEN** the call is refused, and the explanation asks no one to approve
+
+### Requirement: AMultiLineCommandReachesItsOneLineVerdict
+
+A Bash command written across lines SHALL reach the same verdict as its one-line form.
+If the hook cannot read the command as a whole, and any strong rule refuses a path anywhere in the text, the hook SHALL refuse the command.
+No exemption applies.
+
+The hook judges the words of each segment.
+So a command read across lines gets the same rules on the same words as its one-line form.
+A placeholder dotenv file read on one line of a multi-line command therefore proceeds as it does alone, and a write to it is refused as it is alone.
+
+A here-document is data, and names no file, only where `hook-tampering-blocking` `UnrecognizedCommandsAreGated` says so: where a recognized read or a named sink reads it.
+A secret-looking name inside a data body is therefore not refused.
+If any other program reads the body, the body is program text.
+If any strong rule refuses a path anywhere in the body, the hook SHALL then refuse the command.
+The hook treats the body as it treats a command it cannot read, because it does not know what that program does with the body.
+
+If the hook cannot read a command as a whole, it cannot tell what the command reads, writes, or only mentions.
+So no exemption applies.
+
+#### Scenario: ASecretReadOnAnyLineIsRefused
+
+- **GIVEN** a multi-line command one of whose lines reads a zero-access path
+- **WHEN** the command is judged
+- **THEN** it is refused, whichever line holds the read
+
+#### Scenario: APlaceholderReadAcrossLinesProceeds
+
+- **GIVEN** a multi-line command one of whose lines reads a declared placeholder with a recognized read
+- **WHEN** the command is judged
+- **THEN** the read proceeds, as it does alone
+
+#### Scenario: ANameInsideAHereDocumentIsText
+
+- **GIVEN** a here-document with a quoted delimiter, read by `cat` or `git commit -F -`
+- **WHEN** its body names a zero-access path
+- **THEN** the command is not refused for that name
+
+#### Scenario: ANameInsideAProgramBodyIsRefused
+
+- **GIVEN** a here-document read by `bash`, `xargs`, `sed -f -`, `cat` piped into a shell, or any program not named as a data reader
+- **WHEN** its body names a zero-access path
+- **THEN** the command is refused
+
+#### Scenario: UnreadableTextIsJudgedPieceByPiece
+
+- **GIVEN** a command that cannot be read as a whole, such as one with an unclosed quote
+- **WHEN** any piece of its text names a zero-access path, a placeholder included
+- **THEN** it is refused

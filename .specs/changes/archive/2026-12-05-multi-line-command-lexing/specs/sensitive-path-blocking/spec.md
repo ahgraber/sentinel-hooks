@@ -17,6 +17,7 @@ If the hook cannot work them out, it SHALL treat them as unresolvable.
 It SHALL NOT judge them as written.
 
 Where any word of a segment names a recognized read utility, every word in that segment SHALL be judged by the strong rules, whatever its kind: an extension, a credential directory, a key filename, a dotenv name, and a declared block path each name a file wherever they appear, so `-f.env`, `if=.env`, and `sudo -u root cat .env` all block.
+A read utility SHALL be recognized here by its exact name in any word, and whatever the case of its name where it is the program a segment runs or a program that `xargs` or `find -exec` launches, because macOS's default filesystem finds a program that way, so `CAT .env` runs `cat`.
 An unresolvable word SHALL be judged by the paths it holds.
 Input redirection targets SHALL be judged regardless of the command word.
 

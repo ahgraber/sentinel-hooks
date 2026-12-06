@@ -188,3 +188,7 @@
 - [x] Run every agent's suite after these fixes: shared 2979 passed and 1 skipped, claude 651 passed and 2 expected failures, codex 54, copilot 66, pi 37, and 318 node tests, on 2026-10-23.
 
 - [x] Run every agent's suite after the `cd -P` revert, the unnamed-program rebinder, and the fallback union: shared 2987 passed and 1 skipped, claude 651 passed and 2 expected failures, codex 54, copilot 66, pi 37, and 322 node tests, on 2026-10-23.
+
+## Follow up the verification override
+
+- [ ] Compare each requirement and scenario in the three delta specs with the baseline specs and with the records in `design.md` § Decisions and § Spec Changes, and give the user each difference that has no record.
