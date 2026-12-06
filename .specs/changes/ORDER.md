@@ -63,7 +63,6 @@ The change that lands second builds on what the first left.
 ## Independent
 
 - `user-policy-widening`
-- `portable-codex-hook-commands`
 - `codex-session-start-errors`
 - `pi-subagent-enforcement`
 - `path-directory-guarding`
