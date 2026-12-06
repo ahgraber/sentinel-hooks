@@ -65,6 +65,15 @@ Each probe gives the model one word in the `additionalContext` field of a JSON r
 
 In VS Code the session-start check hands its report to the model in `additionalContext`, because VS Code shows the user none of a session hook's output.
 
+## What hook input does Copilot CLI send for its file tools?
+
+The probe's `PreToolUse` hook records its input and allows every call, while the model creates, edits, and views a file with its file tools.
+The Copilot adapter reads the tool name and the fields of this input, so a build that changes them needs a change to the adapter.
+
+| Script               | Run                             | Last result                                                                                                                                              |
+| -------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `copilot-capture.sh` | `sh copilot-capture.sh <model>` | Copilot CLI, 2026-11-10, with a Claude model: `Write` with `path` and `file_text`, `Edit` with `path`, `old_str`, and `new_str`, and `Read` with `path`. |
+
 ## What does a harness write when a plugin is switched off?
 
 | Script                        | Run                                                                           | Last result                                                                                                                                                          |
