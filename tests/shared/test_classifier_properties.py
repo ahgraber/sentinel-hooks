@@ -208,3 +208,68 @@ class TestFailClosedOnInternalError:
             gate.run()
         assert exit_info.value.code in (0, 1)
         assert "not checked" in err.getvalue()
+
+
+# Programs by what the classifier makes of them, and paths by what the policy makes of them.
+_READS = ["cat", "head"]
+_OTHER_PROGRAMS = ["rm", "touch", "tee", "cp", "unknown-program"]
+_PATHS = [GUARDED, GUARDED_DIR, "~/.claude/settings.json", "/tmp/notes.md", "/tmp/out/notes.md"]
+
+# Ways one path is written through a variable: each returns the value to assign and the word that uses it.
+_VARIABLE_SPELLINGS = [
+    lambda name, path: (path, f"${name}"),
+    lambda name, path: (path, f'"${name}"'),
+    lambda name, path: (path, f"${{{name}}}"),
+    lambda name, path: (path.rsplit("/", 1)[0], f"${name}/{path.rsplit('/', 1)[1]}"),
+    lambda name, path: (path.rsplit("/", 1)[0], f'"${{{name}}}/{path.rsplit("/", 1)[1]}"'),
+    lambda name, path: (path[:-3], f"${{{name}}}{path[-3:]}"),
+]
+
+
+@st.composite
+def _command_and_its_written_out_form(draw: st.DrawFn) -> tuple[str, str, bool]:
+    """A command that names each path through a variable, the same command with the paths written out,
+    and whether every program in it is a recognized read."""
+    programs = draw(
+        st.lists(st.one_of(st.sampled_from(_READS), st.sampled_from(_READS + _OTHER_PROGRAMS)), min_size=1, max_size=3)
+    )
+    assignments, with_variables, written_out = [], [], []
+    for program in programs:
+        paths = draw(st.lists(st.sampled_from(_PATHS), min_size=1, max_size=2))
+        redirected = program in _READS and draw(st.booleans())
+        words, plain = [], []
+        for path in paths:
+            name = f"V{len(assignments)}"
+            value, word = draw(st.sampled_from(_VARIABLE_SPELLINGS))(name, path)
+            assignments.append(f"{name}={value}")
+            words.append(word)
+            plain.append(path)
+        if redirected:
+            words.insert(-1, ">")
+            plain.insert(-1, ">")
+        with_variables.append(" ".join([program, *words]))
+        written_out.append(" ".join([program, *plain]))
+    # An assignment after `&&` is not settled, so only the last one may stand before it.
+    prefix = draw(st.sampled_from(["; ", "\n"])).join(assignments) + draw(st.sampled_from(["; ", "\n", " && "]))
+    return prefix + "; ".join(with_variables), "; ".join(written_out), all(p in _READS for p in programs)
+
+
+_STRICTNESS = {None: 0, "guarded": 1, "block": 2}
+
+
+@given(case=_command_and_its_written_out_form())
+@settings(max_examples=300, deadline=None)
+def test_a_command_through_variables_is_judged_as_its_written_out_form(case: tuple[str, str, bool]) -> None:
+    """Validates: APlainAssignmentIsJudgedByItsUses, AnyCommandAndItsWrittenOutForm."""
+    with_variables, written_out, all_recognized = case
+    cwd = os.getcwd()
+    lexed = shell_words.lex(with_variables, cwd)
+    assert lexed is not None
+    assert all(word.kind != "unresolvable" for segment in lexed for word in segment), with_variables
+
+    through_variables = _STRICTNESS[gate.command_protected_class(with_variables, cwd)]
+    plain = _STRICTNESS[gate.command_protected_class(written_out, cwd)]
+
+    assert through_variables >= plain, case
+    if all_recognized:
+        assert through_variables == plain, case

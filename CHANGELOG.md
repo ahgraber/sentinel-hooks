@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Let agents read the public CA certificate bundles of the operating system and of Nix, such as `/etc/ssl/cert.pem`, and name them to any tool, such as `curl --cacert` or `uv pip install --cert`; Sentinel refused them as private keys. A bundle you can change, such as Homebrew's or a virtual environment's `certifi` bundle, stays refused except as `curl --cacert` and similar options to a network command, and a write to any bundle is refused.
+- Ask before a command that sets one of bash's own variables, an exported variable, or a program setting such as `LD_PRELOAD`, and then reads a guarded location.
+
+### Fixed
+
+- Read a variable that a command sets as its value, so `SK=~/.claude/skills/review; cat $SK/SKILL.md` proceeds with no question.
+- Judge a credential read, a guarded write, or a removal through such a variable as if the path were written out.
+- Name the unknown program, not the assignment beside it, as the reason for a question.
 
 ## [0.1.1] - 2026-12-05
 

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import glob
+from itertools import accumulate
 import os
 import re
 from typing import Literal, NamedTuple
@@ -103,6 +104,16 @@ class Segment(list[Word]):
         self.defines_function = defines_function
 
 
+class _Reference(NamedTuple):
+    """A `$NAME` or `${NAME}` written in a token: where it stands in the token's value, and the name."""
+
+    start: int
+    end: int
+    name: str
+    # It stands inside double quotes, where bash neither splits nor globs the value.
+    quoted: bool
+
+
 @dataclass(frozen=True)
 class _Token:
     value: str
@@ -119,6 +130,10 @@ class _Token:
     here_document: bool = False
     # The word bash 3.2 passes, where an ANSI-C escape gives it another word than `value`.
     legacy: str = ""
+    # Each `$NAME` and `${NAME}` the word holds.
+    references: tuple[_Reference, ...] = ()
+    # The word holds an expansion that is not such a reference.
+    other_expansion: bool = False
 
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -141,6 +156,10 @@ _HOME_REFERENCE = re.compile(r"\$(?:\{HOME\}|HOME(?![A-Za-z0-9_]))")
 _UNSPLIT = re.compile(r"[*?\[\s$]")
 # Bracket syntax bash matches and Python's glob does not: `^` negation and `[:`, `[=`, `[.` classes.
 _BRACKET_SYNTAX = re.compile(r"\[(?:\^|\[[:=.])")
+# `${NAME}` with nothing else between the braces.
+_BRACED_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# A value bash splits, globs, or reads an escape from where a reference to it is not quoted.
+_SPLIT_OR_GLOBBED = re.compile(r"[\s*?\[\\]")
 
 
 def ansi_c(body: str, *, legacy: bool = False) -> str:
@@ -329,8 +348,8 @@ def _case_commands_end(command: str, start: int) -> int | None:
         if index < 0:
             return None
         commands = command[start:index]
-        reading = _lex(commands, None)
-        probe = _lex(commands + " :", None)
+        reading = _read(commands, None)
+        probe = _read(commands + " :", None)
         if reading is not None and probe is not None and sum(map(len, probe)) > sum(map(len, reading)):
             return index + 1
         index += 1
@@ -724,6 +743,18 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
     awaiting_body: list[tuple[int, bool]] = []
     # The pieces of `value` that bash 3.2 decodes to other text, by their place in `value`.
     legacy_pieces: dict[int, str] = {}
+    # Each `$NAME` or `${NAME}` in the word: its place in `value`, its name, and whether it is
+    # inside double quotes. `other` holds whether the word has any other expansion.
+    references: list[tuple[int, str, bool]] = []
+    other = False
+
+    def reference(end: int, name: str, in_quotes: bool) -> None:
+        """Append the reference to `name` that runs from `index` to `end`, as written."""
+        nonlocal index
+        value.append(command[index:end])
+        references.append((len(value) - 1, name, in_quotes))
+        active.add("$")
+        index = end
 
     def literal(text: str) -> None:
         """Append quoted or escaped text, noting a glob character it holds."""
@@ -731,12 +762,17 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
         literal_glob |= any(char in "*?[" for char in text)
         value.append(text)
 
-    def substitution() -> bool:
+    def substitution(in_quotes: bool) -> bool:
         """Append the substitution that opens at `index` as written; `False` where it has no end."""
-        nonlocal index
+        nonlocal index, other
         end = _expansion_end(command, index)
         if end is None:
             return False
+        braced = _BRACED_NAME.fullmatch(command, index, end)
+        if braced is not None:
+            reference(end, braced.group(1), in_quotes)
+            return True
+        other = True
         value.append(command[index:end])
         active.add("`" if command[index] == "`" else "$")
         index = end
@@ -751,17 +787,18 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
         if end is None or (awaiting_body and "\n" in command[index:end]):
             return False
         text = command[index:end]
-        words.append(_Token(text, "$", raw=text))
+        words.append(_Token(text, "$", raw=text, other_expansion=True))
         index = end
         return True
 
     def flush() -> None:
-        nonlocal value, active, quoted, started, tilde, home_reference, literal_glob, awaiting_delimiter
+        nonlocal value, active, quoted, started, tilde, home_reference, literal_glob, awaiting_delimiter, other
         raw = command[word_start:index]
         # bash expands `~` only when nothing before the first unquoted `/` is quoted or expanded.
         if tilde and any(char in raw.split("/", 1)[0] for char in "'\"\\$`"):
             tilde = False
         if started:
+            starts = list(accumulate((len(piece) for piece in value), initial=0))
             words.append(
                 _Token(
                     "".join(value),
@@ -775,6 +812,11 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                     legacy="".join(legacy_pieces.get(place, piece) for place, piece in enumerate(value))
                     if legacy_pieces
                     else "",
+                    references=tuple(
+                        _Reference(starts[place], starts[place + 1], name, in_quotes)
+                        for place, name, in_quotes in references
+                    ),
+                    other_expansion=other,
                 )
             )
             if awaiting_delimiter is not None:
@@ -782,7 +824,8 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                 awaiting_delimiter = None
         value, active = [], set()
         legacy_pieces.clear()
-        quoted = started = tilde = home_reference = literal_glob = False
+        references.clear()
+        quoted = started = tilde = home_reference = literal_glob = other = False
 
     while index < len(command):
         char = command[index]
@@ -841,6 +884,7 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                     return None
                 value.append(command[index:end])
                 active.add("$")
+                other = True
                 index = end
                 continue
         if char in "();<>|&":
@@ -890,7 +934,7 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
             index = home[1]
             continue
         if _opens_substitution(command, index):
-            if not substitution():
+            if not substitution(False):
                 return None
             continue
         if char == "'" or command.startswith("$'", index):
@@ -904,6 +948,7 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                 # unresolvable and carries both.
                 legacy_pieces[len(value) - 1] = ansi_c(body, legacy=True)
                 active.add("$")
+                other = True
             quoted = True
             index = end
             continue
@@ -926,11 +971,16 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                 # An expansion inside double quotes ends where bash finds its close: a `"`
                 # inside it, as in `"${X:-'"'}"`, does not end the quoted word.
                 if _opens_substitution(command, index):
-                    if not substitution():
+                    if not substitution(True):
                         return None
                     continue
                 if char == "$":
+                    name = _NAME.match(command, index + 1)
+                    if name is not None:
+                        reference(name.end(), name.group(), True)
+                        continue
                     active.add(char)
+                    other = True
                 literal(char)
                 index += 1
             if index == len(command):
@@ -938,6 +988,12 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
             quoted = True
             index += 1
             continue
+        if char == "$":
+            name = _NAME.match(command, index + 1)
+            if name is not None:
+                reference(name.end(), name.group(), False)
+                continue
+            other = True
         if char in "$*?[{},":
             active.add(char)
         value.append(char)
@@ -1122,6 +1178,218 @@ class _Compound(NamedTuple):
 _UNKNOWN = object()
 _STAYS = object()
 _FAILS = object()
+
+
+# The variables bash itself sets or acts on: its manual's "Bourne Shell Variables" and "Bash Variables".
+_BASH_VARIABLES = frozenset(
+    [
+        "CDPATH",
+        "HOME",
+        "IFS",
+        "MAIL",
+        "MAILPATH",
+        "OPTARG",
+        "OPTIND",
+        "PATH",
+        "PS1",
+        "PS2",
+        "_",
+        "BASH",
+        "BASHOPTS",
+        "BASHPID",
+        "CHILD_MAX",
+        "COLUMNS",
+        "COMPREPLY",
+        "COPROC",
+        "DIRSTACK",
+        "EMACS",
+        "ENV",
+        "EPOCHREALTIME",
+        "EPOCHSECONDS",
+        "EUID",
+        "EXECIGNORE",
+        "FCEDIT",
+        "FIGNORE",
+        "FUNCNAME",
+        "FUNCNEST",
+        "GLOBIGNORE",
+        "GLOBSORT",
+        "GROUPS",
+        "HOSTFILE",
+        "HOSTNAME",
+        "HOSTTYPE",
+        "IGNOREEOF",
+        "INPUTRC",
+        "INSIDE_EMACS",
+        "LANG",
+        "LINENO",
+        "LINES",
+        "MACHTYPE",
+        "MAILCHECK",
+        "MAPFILE",
+        "OLDPWD",
+        "OPTERR",
+        "OSTYPE",
+        "PIPESTATUS",
+        "POSIXLY_CORRECT",
+        "PPID",
+        "PROMPT_COMMAND",
+        "PROMPT_DIRTRIM",
+        "PS0",
+        "PS3",
+        "PS4",
+        "PWD",
+        "RANDOM",
+        "REPLY",
+        "SECONDS",
+        "SHELL",
+        "SHELLOPTS",
+        "SHLVL",
+        "SRANDOM",
+        "TERM",
+        "TEXTDOMAIN",
+        "TEXTDOMAINDIR",
+        "TIMEFORMAT",
+        "TMOUT",
+        "TMPDIR",
+        "UID",
+        "auto_resume",
+        "histchars",
+    ]
+)
+# The families of names bash adds to from release to release.
+_BASH_VARIABLE_PREFIXES = ("BASH_", "COMP_", "READLINE_", "LC_", "HIST")
+# Builtins that set or change a variable, or run text that may, in a way the words do not show.
+_VARIABLE_SETTERS = _OPAQUE | {
+    "declare",
+    "export",
+    "getopts",
+    "let",
+    "local",
+    "mapfile",
+    "read",
+    "readarray",
+    "readonly",
+    "set",
+    "typeset",
+    "unset",
+    "wait",
+}
+
+
+def is_bash_variable(name: str) -> bool:
+    """Return whether bash itself sets or acts on the variable `name`, exported or not.
+
+    `PATH` and `EXECIGNORE` choose the binary a name runs, and `IFS` and
+    `GLOBIGNORE` change the words a program receives.
+    """
+    return name in _BASH_VARIABLES or name.startswith(_BASH_VARIABLE_PREFIXES)
+
+
+def _assigns_out_of_sight(text: str) -> bool:
+    """Return whether an expansion written in `text` may assign a variable: arithmetic, or `${…}` that does.
+
+    `${NAME=word}` and `${NAME:=word}` assign, and a subscript and the offset
+    of `${NAME:offset}` are arithmetic, which may. The check does not follow
+    quoting, so it may answer yes for quoted text.
+    """
+    if "$((" in text or "$[" in text:
+        return True
+    index = text.find("${")
+    while index >= 0:
+        end = _expansion_end(text, index)
+        if end is None:
+            return True
+        body = text[index + 2 : end - 1]
+        name = _NAME.match(body.lstrip("!#"))
+        rest = body.lstrip("!#")[name.end() :] if name else body
+        if "=" in rest or "[" in body or (rest.startswith(":") and rest[1:2] not in {"-", "+", "?"}):
+            return True
+        index = text.find("${", index + 2)
+    return False
+
+
+def _settleable(tokens: list[_Token], segments: list[Segment]) -> frozenset[str]:
+    """Return the names whose one plain assignment in the command may settle their value.
+
+    A name qualifies when the command refers to it and holds one word of the
+    shape `NAME=` for it, and no `NAME+=`, `NAME[…]=`, or loop header names it.
+    No name qualifies where anything in the command may set a variable in a way
+    the words do not show: a builtin that does, a function definition, a
+    program named by an expansion, arithmetic, an expansion that assigns, a
+    descriptor stored in a variable, or an assignment to one of bash's own
+    variables. `segments` is the reading of `tokens` with no name settled.
+    """
+    referenced = {reference.name for token in tokens for reference in token.references}
+    if not referenced:
+        return frozenset()
+    plain: dict[str, int] = {}
+    other: set[str] = set()
+    names_loop = False
+    for token in tokens:
+        if token.operator:
+            # `{name}>file` stores the descriptor bash opens in `name`.
+            if token.value.startswith("{"):
+                return frozenset()
+            continue
+        if (
+            _is_conditional_or_arithmetic(token)
+            or _reserved(token, {"coproc"})
+            or _assigns_out_of_sight(token.raw)
+            or _assigns_out_of_sight(token.value)
+        ):
+            return frozenset()
+        end = None if token.here_document else _assignment_end(token.raw)
+        name = _NAME.match(token.value if names_loop else token.raw) if names_loop or end is not None else None
+        if name is not None:
+            if is_bash_variable(name.group()):
+                return frozenset()
+            if names_loop or token.raw[name.end()] != "=":
+                other.add(name.group())
+            else:
+                plain[name.group()] = plain.get(name.group(), 0) + 1
+        names_loop = _reserved(token, _LIST_LOOPS)
+    for segment in segments:
+        if segment.defines_function:
+            return frozenset()
+        rest = None if segment.loop_header else command_position(list(segment))
+        if not rest:
+            continue
+        if rest[0].kind == "unresolvable" and _expands(rest[0].value):
+            return frozenset()
+        if rest[0].value in _VARIABLE_SETTERS:
+            return frozenset()
+        if rest[0].value == "printf" and any(word.value.startswith("-v") for word in rest[1:]):
+            return frozenset()
+    return frozenset(name for name in referenced if plain.get(name) == 1 and name not in other)
+
+
+def _substituted(token: _Token, settled: dict[str, str]) -> _Token | None:
+    """Return `token` with each reference replaced by its settled value, as bash passes the word.
+
+    `None` where the token holds another expansion, a name is not settled, or
+    a value reaches the word unquoted and bash would split or glob it.
+    """
+    if not token.references or token.other_expansion:
+        return None
+    pieces: list[str] = []
+    literal_glob = token.literal_glob
+    at = 0
+    for reference in token.references:
+        value = settled.get(reference.name)
+        if value is None or (not reference.quoted and _SPLIT_OR_GLOBBED.search(value)):
+            return None
+        literal_glob |= any(char in value for char in "*?[")
+        pieces += [token.value[at : reference.start], value]
+        at = reference.end
+    pieces.append(token.value[at:])
+    return replace(
+        token,
+        value="".join(pieces),
+        active=token.active.replace("$", ""),
+        literal_glob=literal_glob,
+        references=(),
+    )
 
 
 def _holds_expansion(token: _Token) -> bool:
@@ -1391,12 +1659,8 @@ class _Directories:
         self._select(operator if operator in {"&&", "||"} else ";")
 
 
-def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
-    if any(char in command for char in ("\r", "\x00")):
-        return None
-    tokens = _split_words(command)
-    if tokens is None:
-        return None
+def _lex(tokens: list[_Token], cwd: str | None, settleable: frozenset[str]) -> list[Segment] | None:  # noqa: C901
+    """Return the segments `tokens` form, resolving a reference to a name in `settleable` once it is settled."""
     segments: list[Segment] = []
     segment: list[Word] = []
     # Reserved words before the command word; directory tracking reads them, consumers do not.
@@ -1422,6 +1686,11 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
     loop_body_next = False
     # The segment being ended holds the name a `function` keyword binds.
     naming_function = False
+    # The value of each name settled so far, the plain assignments of literal text in the
+    # segment being read, and the operator before that segment.
+    settled: dict[str, str] = {}
+    assigned: dict[str, str] = {}
+    previous: str | None = None
 
     def around() -> _Compound | None:
         return compounds[-1] if compounds else None
@@ -1467,7 +1736,20 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
 
     def end_segment(separator: str) -> None:
         nonlocal segment, keywords, has_command, header, closed_start, fed, coprocess
-        nonlocal unreadable, loop_body_next, naming_function
+        nonlocal unreadable, loop_body_next, naming_function, previous
+        # Bash always runs a segment of assignments that stands outside every compound
+        # command and after `;`, and what follows `;` or `&&` reads the values it set.
+        if (
+            segment
+            and len(assigned) == len(segment)
+            and not compounds
+            and not keywords
+            and previous in {None, ";"}
+            and separator in {";", "&&"}
+        ):
+            settled.update(assigned)
+        assigned.clear()
+        previous = separator
         if separator == "(" and _timed(segment):
             # `time ( … )` times a subshell; `time` is a keyword before it.
             keywords.extend(replace(word, kind="plain word") for word in segment)
@@ -1669,9 +1951,18 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
             loop_body_next = False
             continue
         moved = directories.moved
+        # Bash expands a reference in an operand or a redirection target to the value the
+        # command settled; in command position it reads no reserved word or assignment from one.
+        if has_command or redirect is not None:
+            token = _substituted(token, settled) or token  # noqa: PLW2901
         produced = _resolve(token, directories.roots(), home_known=directories.home_known)
         assigns = not has_command and is_assignment(token.raw)
         is_command = not has_command and not assigns and redirect is None
+        if assigns and redirect is None and produced is not None and len(produced) == 1 and not token.active:
+            name, _, value = produced[0].partition("=")
+            # An empty value leaves nothing for an unquoted reference to pass.
+            if name in settleable and value and name not in assigned:
+                assigned[name] = value
         if produced is None:
             segment.append(replace(unresolvable(token), assigns=assigns))
         else:
@@ -1711,12 +2002,30 @@ def _lex(command: str, cwd: str | None) -> list[Segment] | None:  # noqa: C901
     return None if header is not None or cases or function_name or unreadable else segments
 
 
+def _read(command: str, cwd: str | None) -> list[Segment] | None:
+    """Return the segments of `command`, read twice where it refers to a variable it may settle.
+
+    The first reading resolves no reference, and shows which names the command
+    settles; the second resolves the references to them.
+    """
+    if any(char in command for char in ("\r", "\x00")):
+        return None
+    tokens = _split_words(command)
+    if tokens is None:
+        return None
+    segments = _lex(tokens, cwd, frozenset())
+    if segments is None:
+        return None
+    settleable = _settleable(tokens, segments)
+    return _lex(tokens, cwd, settleable) if settleable else segments
+
+
 def lex(command: str, cwd: str | None) -> list[Segment] | None:
     """Return segments with word kinds, or no reading for an unresolvable command."""
     _Budget.case_closes = _CASE_CLOSE_TRIES
     _Budget.too_deep = False
     try:
-        return _lex(command, cwd)
+        return _read(command, cwd)
     except (OSError, ValueError, UnicodeError, RecursionError):
         return None
 

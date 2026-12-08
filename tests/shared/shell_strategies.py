@@ -322,3 +322,91 @@ def substitution_commands(draw: st.DrawFn) -> str:
     substitution = draw(st.sampled_from(SUBSTITUTIONS)).format(inner=inner)
     head, _, rest = command.partition(" ")
     return f"{head} {substitution} {rest}"
+
+
+# Values a command may assign to a variable: plain paths, and ones bash splits,
+# globs, reads as an option, or expands a tilde in where they are written unquoted.
+ASSIGNED_VALUES = ["/a/b", "notes", ".claude", "/a b", "/a/*", "a[1]", "-n", "--output=/tmp/out", "~/x", "a\\b"]
+
+# Ways a word refers to the variables `first` and `second`.
+REFERENCE_FORMS = [
+    lambda first, second: f"${first}",
+    lambda first, second: f'"${first}"',
+    lambda first, second: f"${{{first}}}aude/settings.json",
+    lambda first, second: f"x${first}",
+    lambda first, second: f"${first}/${second}",
+    lambda first, second: f'"${first}/${second}"',
+    lambda first, second: f"${first}/*.md",
+    lambda first, second: f'"${first}"/*',
+    lambda first, second: f"${first}/[a-c]",
+]
+
+# Where an assignment stands: as a command of its own, or where bash may not run it
+# or runs it in another shell.
+ASSIGNMENT_PLACES = [
+    lambda a: f"{a}; ",
+    lambda a: f"{a}\n",
+    lambda a: f"{a} && ",
+    lambda a: f"true && {a}; ",
+    lambda a: f"false || {a}; ",
+    lambda a: f"{{ {a}; }}; ",
+    lambda a: f"({a}); ",
+    lambda a: f"if true; then {a}; fi; ",
+    lambda a: f"for i in 1; do {a}; done; ",
+    lambda a: f"while true; do {a}; break; done; ",
+    lambda a: f"case x in x) {a};; esac; ",
+    lambda a: f"{a} | true; ",
+    lambda a: f"{a} & wait; ",
+]
+
+
+@st.composite
+def variable_commands(draw: st.DrawFn) -> str:
+    """A command that assigns one or two variables and refers to them in the operands of later programs.
+
+    Each program appears once, so a recorded invocation belongs to one segment.
+    A name may be assigned a second time, and a use may stand before the assignments.
+    """
+    names = draw(st.sampled_from([("SK", "N"), ("D", "SK")]))
+    value = st.sampled_from(ASSIGNED_VALUES).flatmap(lambda v: st.sampled_from([v, shlex.quote(v)]))
+    place = st.sampled_from(ASSIGNMENT_PLACES)
+    assignments = "".join(draw(place)(f"{name}={draw(value)}") for name in names)
+    if draw(st.booleans()):
+        assignments += draw(place)(f"{names[0]}={draw(value)}")
+    programs = draw(st.lists(st.sampled_from(PROGRAMS), min_size=1, max_size=3, unique=True))
+    form = st.sampled_from(REFERENCE_FORMS)
+    uses = [" ".join([program, *(draw(form)(*names) for _ in range(draw(st.integers(1, 2))))]) for program in programs]
+    if draw(st.booleans()) and len(uses) > 1:
+        return uses[0] + "; " + assignments + "; ".join(uses[1:])
+    return assignments + "; ".join(uses)
+
+
+# Words that hold a reference to `SK` and that no assignment settles: another form of
+# expansion, another expansion beside the reference, or a place bash reads another way.
+UNSETTLED_REFERENCES = [
+    "cat ${SK%/*}",
+    "cat ${SK#/}",
+    "cat ${SK:-/x}",
+    "cat ${SK:+/x}",
+    "cat ${SK/a/b}",
+    "cat ${SK^^}",
+    "cat ${SK:1}",
+    "cat ${#SK}",
+    "cat ${!SK}",
+    "cat $SK$(true)",
+    "cat $SK`true`",
+    "cat $SK$1",
+    "cat $SK$?",
+    "cat {$SK,x}",
+    "$SK x",
+    "B=$SK",
+    "B=$SK cat x",
+    "cat <<EOF\n$SK\nEOF",
+]
+
+
+@st.composite
+def unsettled_reference_commands(draw: st.DrawFn) -> str:
+    """A plain assignment of `SK`, then a word no assignment settles."""
+    value = draw(st.sampled_from(["/a/b", "notes", "-n"]))
+    return f"SK={value}; " + draw(st.sampled_from(UNSETTLED_REFERENCES))

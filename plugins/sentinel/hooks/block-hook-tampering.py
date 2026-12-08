@@ -229,10 +229,35 @@ def _segment_class(segment: bash_commands.SegmentReading, cwd: str | None, opera
 
 
 def _recognized(reading: bash_commands.Reading, segment: bash_commands.SegmentReading, cwd: str | None) -> bool:
-    """Whether a segment is a recognized read, a recognized run, or does nothing but redirect."""
-    return not reading.has_builder and (
-        segment.read_only or bash_commands.only_redirects(segment.words) or _script_exec_segment(segment.words, cwd)
+    """Whether a segment is a recognized read, a recognized run, or does nothing but redirect.
+
+    No segment is recognized in a command that assigns one of bash's own
+    variables or a name the session exports: bash may then run another binary
+    for a name, pass other words, or hand a program a hidden input.
+    """
+    return (
+        not reading.has_builder
+        and not _assigns_beyond_the_shell(reading)
+        and (
+            segment.read_only
+            or bash_commands.only_redirects(segment.words)
+            or _script_exec_segment(segment.words, cwd)
+        )
     )
+
+
+def _assigns_beyond_the_shell(reading: bash_commands.Reading) -> bool:
+    """Whether a plain assignment in the command reaches bash itself or a program."""
+    return any(reach != "shell" for segment in reading.segments for _, reach in segment.assigned)
+
+
+def _fully_recognized(reading: bash_commands.Reading, cwd: str | None) -> bool:
+    """Whether every segment that runs a program or redirects is recognized.
+
+    A segment of plain assignments that stay in the shell runs no program, so
+    it is set aside: its values reach a file only through a later word.
+    """
+    return all(_recognized(reading, segment, cwd) for segment in reading.segments if not segment.stays_in_the_shell)
 
 
 def _written_targets(segment: bash_commands.SegmentReading, cwd: str | None) -> list[str]:
@@ -251,7 +276,7 @@ def _redirected_write(reading: bash_commands.Reading, cwd: str | None) -> tuple[
     A command with any unrecognized segment keeps the recognition reason, which
     says it may do more than this write.
     """
-    if not all(_recognized(reading, segment, cwd) for segment in reading.segments):
+    if not _fully_recognized(reading, cwd):
         return None
     for segment in reading.segments:
         for path in _written_targets(segment, cwd):
@@ -345,9 +370,13 @@ def _reading_class(reading: bash_commands.Reading, cwd: str | None) -> str | Non
             return CREDENTIAL
         if POLICY.guarded.mentioned_in(program):
             classes.append(GATED)
+    # Beside an unrecognized segment, the value of an assignment is text the command names.
+    assignments_add_nothing = _fully_recognized(reading, cwd)
     for segment in reading.segments:
         if _segment_class(segment, cwd, "read") == CREDENTIAL:
             return CREDENTIAL
+        if segment.stays_in_the_shell and assignments_add_nothing:
+            continue
         if _recognized(reading, segment, cwd):
             # The read above judged every input target; an output target is a write.
             classes.extend(protected_class(path, cwd=cwd) for path in _written_targets(segment, cwd))
