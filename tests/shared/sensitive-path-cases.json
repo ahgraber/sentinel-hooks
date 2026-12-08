@@ -6,6 +6,16 @@
   ],
   "bash_cases": [
     {
+      "command": "echo x > /etc/ssl/cert.pem",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "cat /nix/store/00000000000000000000000000000000-ca-certificates.crt",
+      "blocked": true,
+      "exists": []
+    },
+    {
       "command": "grep -r secret .",
       "blocked": false,
       "exists": []

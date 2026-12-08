@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Let agents read the public CA certificate bundles of the operating system and of Nix, such as `/etc/ssl/cert.pem`, and name them to any tool, such as `curl --cacert` or `uv pip install --cert`; Sentinel refused them as private keys. A bundle you can change, such as Homebrew's or a virtual environment's `certifi` bundle, stays refused except as `curl --cacert` and similar options to a network command, and a write to any bundle is refused.
+
 ## [0.1.1] - 2026-12-05
 
 ### Changed

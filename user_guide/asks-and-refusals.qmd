@@ -30,6 +30,10 @@ When a response stops your work, refer to [Troubleshoot Sentinel](troubleshoot.q
 
 Ordinary project reads and edits, tests, and commits proceed without a Sentinel prompt.
 
+The public CA certificate bundles of the operating system and of Nix can be read, and named to any tool, such as `curl --cacert` or `uv pip install --cert`.
+A bundle you can change, such as Homebrew's or the `certifi` bundle in a virtual environment, stays refused, except as `curl --cacert` and similar options to a network command, which use the bundle without printing it.
+A write to any bundle is refused.
+
 ## When Sentinel prompts
 
 Where the agent can show a question, Sentinel intercepts the command before the action runs and shows you the command or file, and describes the risk that approving it may incur.

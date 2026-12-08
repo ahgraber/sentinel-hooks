@@ -176,3 +176,10 @@ Its rule matches a `*.pem` name in the command text, which `secret-access-blocki
 - 2026-12-06 Do not excuse a trust store that a command names only as a variable's value, such as `SSL_CERT_FILE=<venv bundle> uv pip install x`.
   A probe in a sandbox that allows the default bundle showed `curl`, Python, and `uv` reaching HTTPS with no CA variable set, so agents set `SSL_CERT_FILE` only when the sandbox denies the default bundle.
   Decided with the user.
+- 2026-12-06 Allow a trust-store wildcard under `~/.local/state/nix/profiles/` as well as under `/nix/` and in a `certifi` path.
+  Implementation found that the approved list declares `~/.local/state/nix/profiles/*/etc/ssl/certs/ca-bundle.crt`, which the approved wildcard rule rejected; Nix names the profiles there, so no literal list covers them.
+  Decided with the user.
+- 2026-12-06 In `block-leaks`, a trust-store declaration excuses only the key-like file name; a credential directory in the same path still refuses the command.
+  Implementation found that the `certifi` wildcard covers a path under `~/.ssh/`, which `block-sensitive-paths` refuses to read and the requirement as first written would have let a network command upload.
+  The user chose this over a credential-directory check inside the trust-store matcher, which would add a third hand-kept copy of the credential-directory list.
+  Decided with the user.

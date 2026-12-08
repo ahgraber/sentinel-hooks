@@ -42,14 +42,6 @@ _PROJECT_PREFIX = "{session}/"
 # override it for tests.
 MANIFEST_PATH = Path(__file__).parent / "guarded-paths.toml"
 TOOL_VOCABULARY_PATH = Path(__file__).parent / "tool-vocabulary.toml"
-# `capability-coverage` excuses an agent from running a hook; no hook reads it, only the assessment.
-EXCEPTION_SURFACES = frozenset(
-    {
-        "sensitive-path-name-heuristic",
-        "sensitive-path-dotenv-placeholder",
-        "capability-coverage",
-    }
-)
 # A placeholder exception is compared as a literal file name. A separator, home
 # notation, or a glob shows its author expected path or glob semantics the
 # surface does not have, and a name other than `.env.<suffix>`, `.env` itself
@@ -874,8 +866,123 @@ def _link_declarations(directory: Path) -> Iterable[str]:
     yield from visit(directory)
 
 
+class _FileNames:
+    """Match a spelling by its file name alone, case-folded."""
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self._names = frozenset(name.lower() for name in names)
+
+    def matches_hop(self, path: str) -> bool:
+        return os.path.basename(path).lower() in self._names
+
+
+def _as_written(patterns: Iterable[str]) -> GuardedLocations:
+    """Match each declaration as written, so a declared link does not excuse the file it leads to.
+
+    A declared file can sit where the agent writes; an agent that replaces it with a
+    link to another file must not reach that file under the declaration.
+    """
+    return GuardedLocations(patterns, resolve_chain=lambda path: (path,))
+
+
+def _no_check(_pattern: str) -> str | None:
+    return None
+
+
+def _placeholder_check(pattern: str) -> str | None:
+    if _PLACEHOLDER_NAME.fullmatch(pattern):
+        return None
+    return f"a dotenv placeholder exception must be a file name `.env.<suffix>`: {pattern}"
+
+
+# Nothing under `/nix` holds a user's own key, and Nix names the profiles under
+# `~/.local/state/nix/profiles/` itself; a `certifi` bundle is installed by a
+# package manager. A wildcard elsewhere could cover a file a user names, such as
+# a server's own `cert.pem` beside its private key.
+_TRUST_STORE_WILDCARD_PREFIXES = ("/nix/", "~/.local/state/nix/profiles/")
+_TRUST_STORE_WILDCARD_SUFFIX = "/certifi/cacert.pem"
+
+
+def _trust_store_check(pattern: str) -> str | None:
+    if pattern.endswith("/"):
+        return f"a trust-store exception names a file, not a directory: {pattern}"
+    if "*" in pattern and not (
+        pattern.startswith(_TRUST_STORE_WILDCARD_PREFIXES) or pattern.endswith(_TRUST_STORE_WILDCARD_SUFFIX)
+    ):
+        return (
+            "a trust-store wildcard must lie under "
+            + " or ".join(_TRUST_STORE_WILDCARD_PREFIXES)
+            + f", or end in {_TRUST_STORE_WILDCARD_SUFFIX}: {pattern}"
+        )
+    if _misused_any_depth([pattern]):
+        return f"`{_ANY_DEPTH}` must be one whole path segment, used once, before the last segment: {pattern}"
+    return None
+
+
+@dataclass(frozen=True)
+class Surface:
+    """How one exception surface checks a declared pattern and matches a path against its patterns.
+
+    `validate` returns the error for a pattern the surface rejects, or `None`.
+    `matcher` builds an object whose `matches_hop(spelling)` is truthy where a
+    declaration covers that spelling; a surface no hook applies has none.
+    """
+
+    validate: Callable[[str], str | None]
+    matcher: Callable[[tuple[str, ...]], object] | None
+
+
+# `capability-coverage` excuses an agent from running a hook; no hook reads it, only the assessment.
+EXCEPTION_SURFACES: Mapping[str, Surface] = MappingProxyType(
+    {
+        "sensitive-path-name-heuristic": Surface(_no_check, _as_written),
+        "sensitive-path-dotenv-placeholder": Surface(_placeholder_check, _FileNames),
+        "sensitive-path-trust-store": Surface(_trust_store_check, _as_written),
+        "capability-coverage": Surface(_no_check, None),
+    }
+)
+
+
+@dataclass(frozen=True)
+class Exceptions:
+    """The matcher of each exception surface a hook applies, built from validated declarations."""
+
+    matchers: Mapping[str, object]
+
+    @classmethod
+    def from_manifest(cls, manifest: dict) -> Exceptions:
+        """Validate each `exceptions` record through its surface; raise `ManifestError` naming a rejected pattern."""
+        records = manifest.get("exceptions", [])
+        if not isinstance(records, list):
+            raise ManifestError("exceptions must be a list")
+        patterns: dict[str, list[str]] = {name: [] for name in EXCEPTION_SURFACES}
+        for record in records:
+            if not isinstance(record, dict) or record.get("surface") not in EXCEPTION_SURFACES:
+                raise ManifestError("unknown exception surface")
+            if any(not isinstance(record.get(key), str) or not record[key] for key in ("pattern", "reason")):
+                raise ManifestError("exception pattern and reason must be nonempty strings")
+            if error := EXCEPTION_SURFACES[record["surface"]].validate(record["pattern"]):
+                raise ManifestError(error)
+            patterns[record["surface"]].append(record["pattern"])
+        return cls(
+            MappingProxyType(
+                {
+                    name: surface.matcher(tuple(patterns[name]))
+                    for name, surface in EXCEPTION_SURFACES.items()
+                    if surface.matcher is not None
+                }
+            )
+        )
+
+    def __getitem__(self, surface: str) -> object:
+        return self.matchers[surface]
+
+
 def _validate_manifest_shape(manifest: dict, names: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
-    """Return each class's path tuple, or raise TypeError if the manifest is malformed."""
+    """Return each class's path tuple.
+
+    Raise TypeError if the manifest is malformed, or ManifestError for an exception record its surface rejects.
+    """
     required = {*names, "exceptions"}
     if missing := required - set(manifest):
         raise TypeError("missing tables: " + ", ".join(sorted(missing)))
@@ -884,19 +991,7 @@ def _validate_manifest_shape(manifest: dict, names: tuple[str, ...]) -> dict[str
     if any(not isinstance(manifest[name]["paths"], list) for name in names):
         raise TypeError("class paths must be lists")
     entries = {name: tuple(manifest[name]["paths"]) for name in names}
-    if not isinstance(manifest["exceptions"], list):
-        raise TypeError("exceptions must be a list")
-    for exception in manifest["exceptions"]:
-        if not isinstance(exception, dict) or exception.get("surface") not in EXCEPTION_SURFACES:
-            raise TypeError("unknown exception surface")
-        if any(not isinstance(exception.get(key), str) or not exception[key] for key in ("pattern", "reason")):
-            raise TypeError("exception pattern and reason must be nonempty strings")
-        if exception["surface"] == "sensitive-path-dotenv-placeholder" and not _PLACEHOLDER_NAME.fullmatch(
-            exception["pattern"]
-        ):
-            raise TypeError(
-                f"a dotenv placeholder exception must be a file name `.env.<suffix>`: {exception['pattern']}"
-            )
+    Exceptions.from_manifest(manifest)
     if any(not isinstance(path, str) for paths in entries.values() for path in paths):
         raise TypeError("path declarations must be strings")
     return entries

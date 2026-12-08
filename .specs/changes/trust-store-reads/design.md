@@ -44,12 +44,12 @@ A user policy adds only guarded and block paths today (`with_user_policy`).
 
 The surfaces are:
 
-| Surface                             | Matcher                                     | Checks                                                                                    |
-| ----------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `sensitive-path-name-heuristic`     | `GuardedLocations`, declarations as written | none beyond a nonempty string                                                             |
-| `sensitive-path-dotenv-placeholder` | a file-name set, case-folded                | `_PLACEHOLDER_NAME`, as today                                                             |
-| `sensitive-path-trust-store`        | `GuardedLocations`, declarations as written | no trailing `/`; a `*` only under `/nix/` or in a pattern ending in `/certifi/cacert.pem` |
-| `capability-coverage`               | none                                        | none                                                                                      |
+| Surface                             | Matcher                                     | Checks                                                                                                                       |
+| ----------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `sensitive-path-name-heuristic`     | `GuardedLocations`, declarations as written | none beyond a nonempty string                                                                                                |
+| `sensitive-path-dotenv-placeholder` | a file-name set, case-folded                | `_PLACEHOLDER_NAME`, as today                                                                                                |
+| `sensitive-path-trust-store`        | `GuardedLocations`, declarations as written | no trailing `/`; a `*` only under `/nix/` or `~/.local/state/nix/profiles/`, or in a pattern ending in `/certifi/cacert.pem` |
+| `capability-coverage`               | none                                        | none                                                                                                                         |
 
 `Exceptions.from_manifest(manifest)` validates every record through its surface, raises `ManifestError` naming the pattern on a failure, and returns the matchers by surface.
 `_validate_manifest_shape` delegates the exception records to it, so `PathPolicy` and a direct loader validate the same way.
@@ -86,11 +86,12 @@ The dotenv rule escapes where the placeholder surface is in `excused` and covers
 The extension rule escapes where the trust-store surface is in `excused` and covers the spelling.
 The name heuristic is excused by its surface on every access, as today, in `is_named_for_secrets` and `ask_reason`.
 
-`should_block(path, cwd, *, excused=frozenset())` passes the set through.
+`should_block(path, cwd, *, reading=False)` keeps its keyword, computes the set from the spellings it judges, and passes it through.
+It is the only caller that holds both the path and its spellings, and the tests that call it with `reading=True` stay valid.
 One helper, `_excused_for_read(read_only, forms)`, computes the set for a read:
 
 - The placeholder surface, where `read_only` is true.
-- The trust-store surface, where `user_can_change(forms)` is false, whatever `read_only` is.
+- The trust-store surface, where the trust-store matcher covers every one of `forms` and `user_can_change(forms)` is false, whatever `read_only` is.
 
 The callers pass:
 
@@ -131,6 +132,31 @@ A probe on 2026-12-06 showed that `export SSL_CERT_FILE=$PWD/.venv/…/certifi/c
 - Check the file only: `sed -i` succeeds in a writable directory on a file the user cannot write.
 - Check ownership by root: permission bits and ACLs decide who can write, not the owner.
 
+### Decision: TheTrustStoreExcusalCoversEverySpelling
+
+**Chosen:** `_excused_for_read` adds the trust-store surface only where the trust-store matcher covers every spelling of the path, not only the spelling the extension rule refuses.
+
+**Rationale:** `sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration` lets a read proceed only where every spelling matches a declaration.
+A check of each spelling against the extension rule alone lets a declared link reach a file whose name has no `.pem` or `.crt` extension, because no rule refuses that file's spelling.
+
+**Alternatives considered:**
+
+- Excuse each spelling the extension rule refuses where a declaration covers it: the link hole above.
+
+### Decision: TrustStoreWildcardLocations
+
+**Chosen:** a trust-store declaration may hold a `*` under `/nix/`, under `~/.local/state/nix/profiles/`, or in a pattern ending in `/certifi/cacert.pem`.
+
+**Rationale:** the approved list declares `~/.local/state/nix/profiles/*/etc/ssl/certs/ca-bundle.crt`, the hop of a Nix user profile's link chain, and Nix names those profiles (`profile`, `profile-12-link`), so no literal list covers them.
+The user can change a file there, so a read proceeds only through the link chain into `/nix/store`, where each hop is declared and none can be changed.
+`block-leaks` excuses the path whoever can change it, as it does a `certifi` bundle.
+The user decided this on 2026-12-06, a requirement change made during implementation.
+
+**Alternatives considered:**
+
+- Drop the declaration: a read through `~/.nix-profile` stays refused.
+- Allow a wildcard in any declaration that ends in a bundle name: it covers paths no tool reads.
+
 ### Decision: BlockLeaksExcusesTrustStoresByToken
 
 **Chosen:** `block-leaks.py` loads the shipped manifest with `load_manifest` and builds the trust-store matcher through `Exceptions.from_manifest`.
@@ -143,6 +169,29 @@ A manifest that fails to load or validate gives no trust-store matcher, so the r
 The delimiters are the ones the regex already treats as boundaries, and they split `--cacert=<path>`, `SSL_CERT_FILE=<path>`, and `http.sslCAInfo=<path>`.
 The user kept `block-leaks`' own extension list on 2026-12-06, so this change excuses trust stores and changes nothing else in the rule.
 `block-leaks` excuses a declared trust store whoever can change it: it judges what a command sends to a remote host, not what reaches the agent's context, and `curl --cacert <bundle>` uses the bundle without printing it, which the user's rule for bundles the user can change allows.
+
+The rule's expression matches its boundaries with lookarounds rather than consuming them.
+The rule refuses where any match is not excused, so every match must be found; a consumed delimiter hid a second path one space after the first, as in `--cacert <bundle> --key client.pem`.
+Whether the expression matches a command at all is unchanged.
+
+### Decision: TheTrustStoreExcusesOnlyTheFileName
+
+**Chosen:** in `block-leaks`, a trust-store declaration excuses only a match of the key-like file name.
+A credential directory in the same path is a match of its own, and no declaration excuses it.
+
+**Rationale:** the `certifi` wildcard covers a path at any depth, including under `~/.ssh/`.
+`block-sensitive-paths` refuses that path by its credential-directory rule, because the trust-store exception escapes only the extension rule.
+This gives `block-leaks` the same shape, so a file the agent cannot read cannot be named to a network command.
+The user decided this on 2026-12-06, a requirement change made during implementation.
+
+**Assumption:** every hook that applies the trust-store excusal keeps its own credential-directory rule.
+Both hooks do, and `program-semantics-table` and `user-policy-widening` apply the excusal through `block-sensitive-paths`.
+A hook that applies the excusal without such a rule would excuse a path in a credential directory.
+
+**Alternatives considered:**
+
+- Excuse the whole path, the credential-directory match included: a network command could upload a file under a bundle's name from `~/.ssh/`.
+- Refuse a credential directory inside the trust-store matcher: every consumer is covered by construction, but the matcher needs a third hand-kept copy of the credential-directory list, or a refactor that makes both hooks share one.
 
 ## Architecture
 
