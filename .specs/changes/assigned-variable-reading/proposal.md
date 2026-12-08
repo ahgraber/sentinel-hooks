@@ -47,6 +47,7 @@ North star: "ordinary, recoverable work proceeds without friction".
   A command of recognized reads and such assignments is a recognized read.
 - `hook-tampering-blocking`: an assignment ends recognition when the name is one that bash itself acts on, such as `PATH` or `IFS`, or one that the hook's environment holds.
   `PATH=<dir>; cat <guarded file>` proceeds on `main` today and is gated by this rule.
+- `hook-tampering-blocking`: an assignment also ends recognition when the name is one that programs read as a setting, such as `PERL5OPT`, `LD_PRELOAD`, `GIT_SSH_COMMAND`, or `HTTPS_PROXY`, whether or not the hook's environment holds it.
 - `sensitive-path-blocking`: a zero-access path named through a resolved variable is refused, and the recorded limit on a path behind a variable narrows to the variables this change does not resolve.
 - `README.md`, `user_guide/`, and `CHANGELOG.md`, for the verdicts that change.
 
@@ -125,4 +126,19 @@ None.
   Decided with the user.
 
 - 2026-12-07 The change is its own change and lands on `main` before `program-semantics-table`.
+  Decided with the user.
+
+- 2026-12-07 A third kind of assignment ends recognition: one to a name on a fixed list of names that programs read as settings.
+  A probe of Claude Code showed 35 names that its shell exports and its hooks do not hold, so the hook's environment does not show every exported name.
+  Decided with the user.
+
+- 2026-12-08 The hook's environment is not measured on Codex, Copilot, or Pi, or on Claude Code with the sandbox off.
+  Decided with the user.
+
+- 2026-12-08 An assignment that follows `&&` is not resolved, so `A=x && B=y && cat $A $B` still gets a question.
+  Decided with the user.
+
+- 2026-12-08 After a code review and a verify run, two spec edits.
+  `APlainAssignmentIsJudgedByItsUses` states that a plain assignment assigns literal text, which the code and the design already required.
+  The names programs read as settings gain `NODE_OPTIONS`, `RUBYOPT`, `RUBYLIB`, and every name that begins with `PYTHON`, because the tamper hook recognizes a script run through those interpreters.
   Decided with the user.

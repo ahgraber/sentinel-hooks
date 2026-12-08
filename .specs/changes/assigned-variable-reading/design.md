@@ -20,29 +20,39 @@
 
 ## Decisions
 
-### Decision: SettledByOneScanOfTheTokens
+### Decision: SettledByAFirstReading
 
-**Chosen:** before `_lex` walks the tokens, one scan decides which names can be settled.
-The scan counts the words of the shape `NAME=`, `NAME+=`, or `NAME[…]=` for each name, wherever they stand, and it looks for a word that sets a variable out of sight.
-A name is a candidate when the command holds one such word for it, of the shape `NAME=`.
-No name is a candidate when the command holds any of these, as a word anywhere:
+**Chosen:** the lexer reads a command that holds a reference twice.
+The first reading resolves no reference.
+From its tokens and segments, one function names the candidates: the names the command refers to and assigns in exactly one word of the shape `NAME=`, with no `NAME+=`, `NAME[…]=`, or loop header for the same name.
+No name is a candidate when the command holds any of these:
 
-- `eval`, `source`, `.`, `trap`, `function`, or a `name()` definition;
-- `export`, `declare`, `typeset`, `local`, `readonly`, `unset`, `read`, `mapfile`, `readarray`, `getopts`, `let`, `coproc`, `set`, `shopt`, or `printf` with a `-v` word;
-- an arithmetic command or expansion, or a `${…}` expansion that assigns (`=` or `:=`);
-- an assignment to one of bash's own variables.
+- a segment whose program is `eval`, `source`, `.`, `trap`, `shopt`, `export`, `declare`, `typeset`, `local`, `readonly`, `unset`, `read`, `mapfile`, `readarray`, `getopts`, `let`, `set`, or `wait`, with or without `command`, `builtin`, or a redirection before it;
+- a `printf` whose first operand is an option, holds an expansion the first reading does not follow, or holds a `%n` conversion: `-v NAME` stores the output in a variable, `%n` stores a count in one, and an expansion may supply either;
+- a segment whose program is named by an expansion, which may name any of those;
+- a function definition, or `coproc`;
+- an arithmetic command, a conditional expression, an arithmetic expansion, or a `${…}` expansion that assigns or holds a subscript or a substring offset, each of which bash evaluates as arithmetic;
+- a redirection that stores its descriptor in a variable (`{name}>file`);
+- an assignment, or a loop header, that names one of bash's own variables.
 
-The name after `for` or `select` is not a candidate.
-
-During the walk, `_lex` settles a candidate when it ends a segment that holds only resolved assignment words, outside every compound command, not piped, not in the background, and not after `&&` or `||`.
+The second reading settles a candidate when it ends a segment that holds only assignment words with literal values, outside every compound command, after `;` or at the start, and before `;` or `&&`.
+The segment may assign other names beside the candidate, as in `A=/a B=/b; cat $A`.
 From that point a reference to the name can be resolved.
 
-**Rationale:** the scan reads words, not structure, so it is wrong only toward leaving a variable unresolved: an operand named `read` stops every resolution in its command, and the command is judged as it is today.
-The walk already knows the compound commands open around a segment and the operator before it, so the "bash always runs it" condition needs no new tracking.
+The function that finds a segment's program skips a redirection before the command word, so `>/dev/null read SK` is read as `read`.
+The same function tells the lexer that a segment runs `cd`, so `>/dev/null cd sub` changes the directory of the segments after it.
+
+**Rationale:** the first reading already says which word of each segment is the program, so an operand named `read` or `.` (as in `cp $SK/x .`) stops nothing, and a program named `read` stops every resolution, wherever it stands.
+A check of the tokens alone cannot tell the two apart.
+The rule is wrong only toward leaving a variable unresolved, and the command is then judged as it is today.
+The walk already knows the compound commands open around a segment and the operators beside it, so the "bash always runs it" condition needs no new tracking.
 A use before the assignment is unresolved because the name is not yet settled when the walk reaches it.
+A command with no reference, or with no candidate, is read once.
 
 **Alternatives considered:**
 
+- One scan of the tokens for the words that set a variable out of sight: `.` and `read` are common operands, so the scan stopped resolution in ordinary commands.
+- Resolving during one reading and withdrawing a value when a later word sets a variable out of sight: a loop body runs its later words before its earlier ones on the next pass, so the reading would need the whole command first.
 - A tracker of possible values through `&&`, `||`, loops, and subshells, as `_Directories` tracks directories: it resolves more commands, and it repeats control-flow logic that is the hardest part of the lexer to keep equal to bash.
   The strict rule covers the form agents write.
 - Resolving in `_split_words`, as `$HOME` is: the splitter does not know the segments, so it cannot tell an assignment bash always runs from one it may skip.
@@ -51,9 +61,13 @@ A use before the assignment is unresolved because the name is not yet settled wh
 
 **Chosen:** `_split_words` records, for each token, the references it holds: for each `$NAME` and `${NAME}`, the place in the token's value, the name, and whether it stands inside double quotes.
 It also records whether the token holds any other expansion.
+Before it reads a name after `$`, it removes each line continuation in or after the name, because bash joins the lines first: `$T\⏎S` names `TS`, and `$HOME\⏎X` names `HOMEX`.
 `_lex` resolves a token when it holds references and no other expansion, it stands as an operand or a redirection target, and every name is settled to a value that meets the conditions of `shell-lexing` `AVariableTheCommandSetsIsResolved`.
 The resolved token carries the value in place of each reference and no longer counts as holding an expansion, so the existing steps then apply to it: pathname expansion of a pattern written in the word, the kind of the word, and the relative-path rule.
-A value taken from a reference inside double quotes that holds a pattern character is marked as a literal glob, as quoted text is today.
+A value that holds a pattern character is marked as a literal glob, as quoted text is today.
+A value that reaches the word outside double quotes is refused where it holds white space, a pattern character, or a backslash.
+A tilde in an assignment's value is expanded by the rule for a word: only where nothing before the first `/` is quoted, so `D=~"/docs"` assigns `~/docs` as written.
+Where every reference is settled and the existing steps still cannot resolve the word, as for a brace expansion beside a reference, the unresolvable word carries the values, so a path hook sees the paths they name.
 
 **Rationale:** bash expands a parameter before it expands a pathname pattern, so `$SK/*.md` is the pattern `<value>/*.md`, and the lexer's pattern step already reads that.
 A reference in command position stays unresolved because bash does not read a reserved word, an alias, or an assignment from an expanded word, and the kinds the lexer gives would have to model that.
@@ -88,20 +102,46 @@ This replaces a list of each program's hidden inputs, which `program-semantics-t
 - No test on the environment: `GREP_OPTIONS=<options>; grep …` would be a recognized read where the session exports `GREP_OPTIONS`.
 - A list of hidden inputs for each admitted utility: it is the catalog, written early.
 
+**Measured on 2026-12-07, Claude Code, sandbox on:** the Bash tool's shell exports 35 names that a hook's environment does not hold.
+
+- Proxy settings (22): `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `FTP_PROXY`, `GRPC_PROXY`, the lowercase form of each, `RSYNC_PROXY`, `DOCKER_HTTP_PROXY`, `DOCKER_HTTPS_PROXY`, five `CLOUDSDK_PROXY_*` names, and `SRT_SSH_PROXY_COMMAND`.
+- Git (8): `GIT_SSH_COMMAND`, `GIT_EDITOR`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, and two each of `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`.
+- Others (5): `JAVA_TOOL_OPTIONS`, `SANDBOX_RUNTIME`, `CLAUDE_CODE_EXECPATH`, `CLAUDE_CODE_TMPDIR`, `CLAUDE_TMPDIR`.
+
+The hook holds 7 names the shell does not export: `CLAUDE_PROJECT_DIR`, `COLUMNS`, `LINES`, `UV`, `UV_RUN_RECURSION_DEPTH`, `VIRTUAL_ENV`, and `_`.
+A session with the sandbox off, Codex, Copilot, and Pi are not measured; the user chose on 2026-12-08 to skip them.
+
+### Decision: NamesProgramsReadAsSettingsAreAList
+
+**Chosen:** `bash_commands.py` holds names that programs read as settings, and an assignment to one has the reach `setting`, whether or not the hook's environment holds the name: `PERL5OPT`, `PERL5LIB`, `JAVA_TOOL_OPTIONS`, `NODE_OPTIONS`, `RUBYOPT`, `RUBYLIB`, a name that begins with `LD_`, `DYLD_`, `GIT_`, or `PYTHON`, and a name that ends with `_PROXY` or `_proxy`.
+The tamper hook ends recognition for it as it does for an exported name.
+Decided with the user on 2026-12-07.
+The Node, Ruby, and Python names were added on 2026-12-08, with the user: the tamper hook recognizes a script run through one of those interpreters, and each reads these names when it starts.
+
+**Rationale:** the measurement above shows that the hook's environment does not hold every name the shell exports, and a shell with `allexport` set exports every assignment.
+The list holds the inputs known to run code (`PERL5OPT` and `PERL5LIB` for `shasum`, and the dynamic loader's names) and the measured names by their pattern.
+`SANDBOX_RUNTIME` and the three `CLAUDE_` directory names are left out: no pattern covers them without covering names an agent uses for its own values.
+
+**Alternatives considered:**
+
+- Recording the 35 names as a limit and adding no list: no admitted read utility reads one of them today, and a utility admitted later could.
+- Ending recognition for every name in capitals: it needs no list, and `SK=<dir>; cat $SK/file` would ask again.
+
 ### Decision: AnAssignmentSegmentRunsNoProgram
 
 **Chosen:** `SegmentReading` records a fact about a segment that holds only plain assignments: each name the segment assigns, and how far the assignment reaches.
-The reach is one of three:
+The reach is one of four:
 
 - the name stays in the shell, so no program receives the value;
 - the name is one of bash's own variables, so bash itself acts on the value;
-- the hook's environment holds the name, so bash passes the value to every later program.
+- the hook's environment holds the name, so bash passes the value to every later program;
+- the name is one that programs read as a setting, which a shell may export out of the hook's sight.
 
 The reading states no verdict.
 `block-hook-tampering.py` decides from the fact.
 It judges last a segment whose every name stays in the shell: where every other segment is recognized, the segment adds nothing to the command's class; where one is not, its words are judged as an unrecognized segment's are, by their text.
-A segment with a name of either other reach ends recognition.
-`Reading.stopping_syntax` names an assignment only when the assignment is what stopped recognition, and then says which reach: an assignment to one of bash's own variables, or to a name the session exports.
+A segment with a name of any other reach ends recognition for every segment of the command, before it and after it.
+`Reading.stopping_syntax` names an assignment only when the assignment is what stopped recognition, and then says which reach: an assignment to one of bash's own variables, to a name the session exports, or to a name programs read as a setting.
 `block-sensitive-paths.py` puts the same reason in its refusal of a placeholder dotenv read (`block_placeholder_form`), so that refusal's text changes with it.
 An assignment with an unresolvable value, an assignment before a program, and `export NAME=value` are read as they are today.
 
@@ -127,11 +167,14 @@ command text
 _split_words        tokens; each token records its $NAME and ${NAME} references
    |
    v
-scan of the tokens  candidates: names assigned once, with nothing that sets a variable out of sight
+_lex walk           first reading: no reference resolved
    |
    v
-_lex walk           settles a candidate at a top-level assignment bash always runs;
-   |                resolves a later operand or redirection target that refers to it
+_settleable         candidates: names assigned once, with nothing that sets a variable out of sight
+   |
+   v
+_lex walk           second reading, where there is a candidate: settles it at a top-level assignment
+   |                bash always runs; resolves a later operand or redirection target that refers to it
    v
 segments of words   resolved words are path candidates, options, or patterns, as if written out
    |
@@ -144,20 +187,37 @@ segments of words   resolved words are path candidates, options, or patterns, as
            +--> block-sensitive-paths.py  states the stopping reason in a placeholder refusal
 ```
 
+## Hidden inputs of the admitted read utilities
+
+An exported name reaches a program.
+This table records, for each utility in `READ_ONLY_UTILITIES`, whether an environment name can supply an option, or code, that writes a file or runs a program.
+It matters where a plain assignment is exported without the hook seeing it: a shell with `allexport` set, or a name a start-up file exports that the hook's environment does not hold.
+
+| Utility                                            | Environment input                                                                 | Can it write a file or run a program?                                                                                                        | Source                                                                                                                          |
+| -------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `shasum`                                           | `PERL5OPT`, `PERL5LIB`                                                            | Yes. `shasum` is a Perl script, and `PERL5OPT=-M<module>` loads a module, which is code.                                                     | Probe on 2026-12-07: `/usr/bin/shasum` starts with `#!/usr/bin/perl`, and `PERL5OPT=-M<absent module>` made it fail in `BEGIN`. |
+| `grep`, `egrep`, `fgrep`                           | `GREP_OPTIONS` (BSD grep 2.6.0)                                                   | No. The options change what is read and printed; none writes a file or runs a program.                                                       | Probe on 2026-12-07: `GREP_OPTIONS=-c /usr/bin/grep` counted. GNU grep and ugrep ignore the name.                               |
+| `rg`                                               | `RIPGREP_CONFIG_PATH`                                                             | Not as admitted. The file can supply `--pre <command>`, and `rg` is admitted only with `--no-config` first, which stops the file being read. | `REQUIRED_FIRST_OPTION` in `bash_commands.py`.                                                                                  |
+| `file`                                             | `MAGIC`                                                                           | No. It names the magic file to read.                                                                                                         | Not verified in this session; from the `file` manual.                                                                           |
+| `ls`, `du`, `sort`, `column`, `jq`, and the others | display and locale names (`LS_COLORS`, `BLOCKSIZE`, `COLUMNS`, `JQ_COLORS`, `TZ`) | No.                                                                                                                                          | Not verified in this session; no manual pages are readable in the sandbox.                                                      |
+| every utility                                      | the dynamic loader's names (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`)                | Yes, for a binary the system does not protect: the loader runs code from the library named.                                                  | Not verified in this session.                                                                                                   |
+
+Two rows answer yes.
+`BASH_ENV` and `BASH_FUNC_*` are covered: every name that begins with `BASH_` is one of bash's own variables.
+
 ## Risks
 
 - **The hook's environment differs from the shell's.**
   A name that a start-up file exports, and that the harness does not hold, is not seen as exported.
-  Task group 1 measures the difference for each agent before the classifier relies on it, and records the result here.
-  If the two differ for an agent, the fallback is to treat the names that agent's shell exports beyond the hook's as unknown, which ends recognition for an assignment on that agent.
+  Task group 1 measured the difference on Claude Code with the sandbox on; the two differ, and `NamesProgramsReadAsSettingsAreAList` covers the measured names by their pattern.
+  Codex, Copilot, Pi, and Claude Code with the sandbox off are not measured, so a name one of those shells exports beyond its hook's environment, and outside the list, is not seen as exported.
 - **A shell with `allexport` set.**
   Every assignment is exported.
   A hidden input can then change what an admitted utility prints.
-  Task 4.6 checks, for each admitted utility, whether an environment name can supply an option that writes a file or runs a program.
+  The table above answers, for each admitted utility, whether an environment name can supply an option that writes a file or runs a program: `shasum` and the dynamic loader can.
 - **A resolution bash does not make.**
   The property test in task 2.7 runs bash on generated commands and compares the words each program receives with the words the lexer resolved.
 - **Tests that state the replaced behavior.**
-  Tests that expect a gate on a read through a variable, or the reason "an environment assignment", state what this change replaces.
-  Task 4.1 lists them for the user's approval before any is edited.
+  No existing test did: on 2026-12-07 the five suites passed with the hook changes in place and no test edited.
 - **`user_guide/asks-and-refusals.qmd` has uncommitted edits on `main`** from `trust-store-reads`.
   This change edits the same file in its own worktree, so the two merge when both land.
