@@ -1,6 +1,6 @@
 # Change order
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-07 (`assigned-variable-reading` proposed)
 
 This file lists the active changes whose order matters, and why.
 Refer to a change by its directory name, never by its position in a list.
@@ -8,14 +8,20 @@ Update this file when a change is proposed, archived, or reordered.
 
 ## Sequence
 
-| Change                              | Starts after                     |
-| ----------------------------------- | -------------------------------- |
-| `program-semantics-table`           | (none)                           |
-| `recursive-credential-read-refusal` | `program-semantics-table` synced |
-| `script-content-judging`            | `program-semantics-table` synced |
-| `user-policy-widening`              | `trust-store-reads` synced       |
+| Change                              | Starts after                       |
+| ----------------------------------- | ---------------------------------- |
+| `assigned-variable-reading`         | (none)                             |
+| `program-semantics-table`           | `assigned-variable-reading` synced |
+| `recursive-credential-read-refusal` | `program-semantics-table` synced   |
+| `script-content-judging`            | `program-semantics-table` synced   |
+| `user-policy-widening`              | `trust-store-reads` synced         |
 
 ## Rationale
+
+### `program-semantics-table`
+
+- **After `assigned-variable-reading` (rework):** its delta for `hook-tampering-blocking` `UnrecognizedCommandsAreGated` ends recognition after any segment that only assigns, which contradicts `APlainAssignmentIsJudgedByItsUses`, and its walker replaces the classifier code that `assigned-variable-reading` edits.
+  In the other order, `assigned-variable-reading` is written against the walker and waits for the full catalog.
 
 ### `recursive-credential-read-refusal`
 
@@ -29,6 +35,10 @@ Update this file when a change is proposed, archived, or reordered.
 ### `user-policy-widening`
 
 - **After `trust-store-reads` (capability):** a user exception is loaded and matched through the exception table that `trust-store-reads` adds to `guarded_paths.py`.
+
+## Shared requirements
+
+- `sensitive-path-blocking`: `BashReadBestEffort`: `assigned-variable-reading`, `recursive-credential-read-refusal`.
 
 ## Shared code
 
