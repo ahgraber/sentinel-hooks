@@ -85,13 +85,13 @@ COMMANDS = [
     "env cat {f}",
     "command cat {f}",
     "source {f}",
+    'path={f}; cat "$path"',
 ]
 
 # The forms `BashReadBestEffort` states are out of scope.
 STATED_LIMITS = [
     "ln -s {f} link && cat link",
     "cat $(echo {f})",
-    'path={f}; cat "$path"',
     "echo {f} | xargs cat",
     "bash -c 'cat {f}'",
     'sh -c "cat {f}"',

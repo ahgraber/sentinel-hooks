@@ -18,7 +18,7 @@ import sys
 
 import bash_commands
 import guarded_paths
-from hermetic import HOOKS_DIR
+from hermetic import HOOKS_DIR, load_hook
 from hypothesis import assume, given, settings, strategies as st
 import pytest
 from shell_strategies import commands
@@ -35,6 +35,7 @@ def _load_gate():
 
 
 gate = _load_gate()
+sensitive = load_hook("block-sensitive-paths")
 
 # A guarded path whose reads are allowed.
 GUARDED = "~/.claude/skills/sdd-sync/references/sdd-spec-formats.md"
@@ -213,7 +214,15 @@ class TestFailClosedOnInternalError:
 # Programs by what the classifier makes of them, and paths by what the policy makes of them.
 _READS = ["cat", "head"]
 _OTHER_PROGRAMS = ["rm", "touch", "tee", "cp", "unknown-program"]
-_PATHS = [GUARDED, GUARDED_DIR, "~/.claude/settings.json", "/tmp/notes.md", "/tmp/out/notes.md"]
+_PATHS = [
+    GUARDED,
+    GUARDED_DIR,
+    "~/.claude/settings.json",
+    "/tmp/notes.md",
+    "/tmp/out/notes.md",
+    "/tmp/out/.env",
+    "~/.ssh/id_ed25519",
+]
 
 # Ways one path is written through a variable: each returns the value to assign and the word that uses it.
 _VARIABLE_SPELLINGS = [
@@ -260,9 +269,12 @@ _STRICTNESS = {None: 0, "guarded": 1, "block": 2}
 @given(case=_command_and_its_written_out_form())
 @settings(max_examples=300, deadline=None)
 def test_a_command_through_variables_is_judged_as_its_written_out_form(case: tuple[str, str, bool]) -> None:
-    """Validates: APlainAssignmentIsJudgedByItsUses, AnyCommandAndItsWrittenOutForm."""
+    """Validates: APlainAssignmentIsJudgedByItsUses, AnyCommandAndItsWrittenOutForm, APathThroughAnAssignedVariableIsJudgedAsWritten."""
     with_variables, written_out, all_recognized = case
     cwd = os.getcwd()
+    assert bool(sensitive.bash_blocked_target(with_variables, cwd)) == bool(
+        sensitive.bash_blocked_target(written_out, cwd)
+    ), case
     lexed = shell_words.lex(with_variables, cwd)
     assert lexed is not None
     assert all(word.kind != "unresolvable" for segment in lexed for word in segment), with_variables

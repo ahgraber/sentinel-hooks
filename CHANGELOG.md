@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Read a variable that a command sets as its value, so `SK=~/.claude/skills/review; cat $SK/SKILL.md` proceeds with no question.
 - Judge a credential read, a guarded write, or a removal through such a variable as if the path were written out.
+- Follow a `cd` that stands after a redirection.
+- Read a `$HOME` reference whose name continues across a line break as bash does.
 - Name the unknown program, not the assignment beside it, as the reason for a question.
 
 ## [0.1.1] - 2026-12-05

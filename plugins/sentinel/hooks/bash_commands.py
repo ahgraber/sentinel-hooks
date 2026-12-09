@@ -910,10 +910,10 @@ DESTRUCTIVE = frozenset(_OPERAND_EXTRACTORS)
 Reach = Literal["shell", "bash", "exported", "setting"]
 
 # Names programs read as settings. An agent's shell exports names its hooks do not hold, the
-# proxy and Git names among them, and `PERL5OPT` and the dynamic loader's names make a
-# program run code the command text does not show.
-_SETTING_NAMES = frozenset({"PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS"})
-_SETTING_PREFIXES = ("LD_", "DYLD_", "GIT_")
+# proxy and Git names among them. The dynamic loader's names, and the names an interpreter
+# reads when it starts, make a program run code the command text does not show.
+_SETTING_NAMES = frozenset({"PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS", "NODE_OPTIONS", "RUBYOPT", "RUBYLIB"})
+_SETTING_PREFIXES = ("LD_", "DYLD_", "GIT_", "PYTHON")
 _SETTING_SUFFIXES = ("_PROXY", "_proxy")
 
 

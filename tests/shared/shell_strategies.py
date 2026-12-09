@@ -327,9 +327,31 @@ def substitution_commands(draw: st.DrawFn) -> str:
 # Values a command may assign to a variable: plain paths, and ones bash splits,
 # globs, reads as an option, or expands a tilde in where they are written unquoted.
 ASSIGNED_VALUES = ["/a/b", "notes", ".claude", "/a b", "/a/*", "a[1]", "-n", "--output=/tmp/out", "~/x", "a\\b"]
+# Values spelled with quoting of their own: a tilde bash expands, and ones it leaves as written.
+ASSIGNED_SPELLINGS = ['~/"x"', '~"/x"', "~\\/x", "x:~'/y'", "x:~/y", '"~"/x', "'x:~/y'", "x\\:~/y", '"x":~/y']
 
-# Ways a word refers to the variables `first` and `second`.
+# Commands that may stand between the assignments and the uses, each of which sets `{name}` out of sight.
+SETTERS = [
+    "</dev/null read {name}; ",
+    ">/dev/null printf -v {name} /b; ",
+    "V=-v; printf $V {name} /b; ",
+    'F=%n; printf "$F" {name}; ',
+    "printf '%n' {name}; ",
+    "2>/dev/null unset {name}; ",
+    "command >/dev/null printf -v {name} /b; ",
+    "X[{name}=3]=x; ",
+    "X=([{name}=3]=x); ",
+    "R='X[{name}=3]'; : ${{!R}}; ",
+    "test -v 'X[{name}=3]'; ",
+]
+
+# Ways a word refers to the variables `first` and `second`. A line continuation joins
+# what follows it to the name, so `$T\\⏎S` names `TS`, and `$HOME\\⏎S` names `HOMES`.
 REFERENCE_FORMS = [
+    lambda first, second: f'"${first}\\\nS"',
+    lambda first, second: f"${first}\\\nS",
+    lambda first, second: f"${{{first}}}\\\nS",
+    lambda first, second: '"$HOME\\\nS"',
     lambda first, second: f"${first}",
     lambda first, second: f'"${first}"',
     lambda first, second: f"${{{first}}}aude/settings.json",
@@ -347,6 +369,7 @@ ASSIGNMENT_PLACES = [
     lambda a: f"{a}; ",
     lambda a: f"{a}\n",
     lambda a: f"{a} && ",
+    lambda a: f"{a} UNUSED=1; ",
     lambda a: f"true && {a}; ",
     lambda a: f"false || {a}; ",
     lambda a: f"{{ {a}; }}; ",
@@ -365,14 +388,20 @@ def variable_commands(draw: st.DrawFn) -> str:
     """A command that assigns one or two variables and refers to them in the operands of later programs.
 
     Each program appears once, so a recorded invocation belongs to one segment.
-    A name may be assigned a second time, and a use may stand before the assignments.
+    A name may be assigned a second time, a use may stand before the assignments,
+    and a command between them may set a name out of sight.
     """
-    names = draw(st.sampled_from([("SK", "N"), ("D", "SK")]))
-    value = st.sampled_from(ASSIGNED_VALUES).flatmap(lambda v: st.sampled_from([v, shlex.quote(v)]))
+    names = draw(st.sampled_from([("SK", "N"), ("D", "SK"), ("T", "TS"), ("HOME", "HOMES")]))
+    value = st.one_of(
+        st.sampled_from(ASSIGNED_VALUES).flatmap(lambda v: st.sampled_from([v, shlex.quote(v)])),
+        st.sampled_from(ASSIGNED_SPELLINGS),
+    )
     place = st.sampled_from(ASSIGNMENT_PLACES)
     assignments = "".join(draw(place)(f"{name}={draw(value)}") for name in names)
     if draw(st.booleans()):
         assignments += draw(place)(f"{names[0]}={draw(value)}")
+    if draw(st.integers(0, 3)) == 0:
+        assignments += draw(st.sampled_from(SETTERS)).format(name=draw(st.sampled_from(names)))
     programs = draw(st.lists(st.sampled_from(PROGRAMS), min_size=1, max_size=3, unique=True))
     form = st.sampled_from(REFERENCE_FORMS)
     uses = [" ".join([program, *(draw(form)(*names) for _ in range(draw(st.integers(1, 2))))]) for program in programs]

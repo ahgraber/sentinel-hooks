@@ -137,6 +137,7 @@ class _Token:
 
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_NAME_CHARACTER = re.compile(r"[A-Za-z0-9_]")
 # `~+`, `~-`, and `~N` name entries of the shell's directory stack, which the hook does not track.
 _STACK_TILDE = re.compile(r"~(?:[+-]\d*|\d+)(?:/|$)")
 # A descriptor before a redirection: a number, or `{name}`, in which bash stores the one it opens.
@@ -756,6 +757,22 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
         active.add("$")
         index = end
 
+    def join_name() -> None:
+        """Remove each line continuation in or after the name that follows the `$` at `index`.
+
+        Bash joins the lines before it reads the name, so `$T`, a backslash, a
+        newline, and `S` name `TS`.
+        """
+        nonlocal command
+        end = index + 1
+        while True:
+            if command.startswith("\\\n", end):
+                command = command[:end] + command[end + 2 :]
+            elif _NAME_CHARACTER.match(command, end):
+                end += 1
+            else:
+                return
+
     def literal(text: str) -> None:
         """Append quoted or escaped text, noting a glob character it holds."""
         nonlocal literal_glob
@@ -833,6 +850,8 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
         if command.startswith("\\\n", index):
             command = command[:index] + command[index + 2 :]
             continue
+        if char == "$":
+            join_name()
         if char == "\n":
             flush()
             if awaiting_delimiter is not None:
@@ -954,6 +973,8 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
             continue
         if char == '"':
             index += 1
+            if command.startswith("$", index):
+                join_name()
             home = None if value else _home_at(command, index)
             if home is not None:
                 value.append(home[0])
@@ -961,6 +982,8 @@ def _split_words(command: str) -> list[_Token] | None:  # noqa: C901
                 index = home[1]
             while index < len(command) and command[index] != '"':
                 char = command[index]
+                if char == "$":
+                    join_name()
                 if char == "\\" and index + 1 < len(command) and command[index + 1] in '$`"\\\n':
                     if command[index + 1] == "\n":
                         command = command[:index] + command[index + 2 :]
@@ -1116,9 +1139,16 @@ def _resolve(token: _Token, roots: list[str | None], *, home_known: bool = True)
                 return None
             if any(_STACK_TILDE.match(piece) for piece in raw_pieces):
                 return None
-            pieces = [
-                os.path.expanduser(p) if r.startswith("~") else p for p, r in zip(pieces, raw_pieces, strict=True)
-            ]
+            before = ""
+            for place, piece in enumerate(raw_pieces):
+                if piece.startswith("~"):
+                    # A quote or an escape before the piece may hold its `:`, after which bash expands no tilde.
+                    if any(char in before for char in "'\"\\"):
+                        return None
+                    # As for a word, nothing before the first `/` may be quoted.
+                    if not any(char in piece.split("/", 1)[0] for char in "'\"\\$`"):
+                        pieces[place] = os.path.expanduser(pieces[place])
+                before += piece
             value = name + "=" + ":".join(pieces)
     if not active & set("*?["):
         return [value]
@@ -1259,9 +1289,13 @@ _BASH_VARIABLES = frozenset(
 )
 # The families of names bash adds to from release to release.
 _BASH_VARIABLE_PREFIXES = ("BASH_", "COMP_", "READLINE_", "LC_", "HIST")
+# A `printf` conversion that stores the count of characters printed in the variable its argument names.
+_PRINTF_STORES = re.compile(r"%[-+ #0-9.*'hlLjzt]*n")
 # Builtins that set or change a variable, or run text that may, in a way the words do not show.
 _VARIABLE_SETTERS = _OPAQUE | {
+    "compgen",
     "declare",
+    "enable",
     "export",
     "getopts",
     "let",
@@ -1290,8 +1324,9 @@ def _assigns_out_of_sight(text: str) -> bool:
     """Return whether an expansion written in `text` may assign a variable: arithmetic, or `${…}` that does.
 
     `${NAME=word}` and `${NAME:=word}` assign, and a subscript and the offset
-    of `${NAME:offset}` are arithmetic, which may. The check does not follow
-    quoting, so it may answer yes for quoted text.
+    of `${NAME:offset}` are arithmetic, which may. `${!NAME}` reads the name
+    its value holds, subscript included. The check does not follow quoting, so
+    it may answer yes for quoted text.
     """
     if "$((" in text or "$[" in text:
         return True
@@ -1303,22 +1338,44 @@ def _assigns_out_of_sight(text: str) -> bool:
         body = text[index + 2 : end - 1]
         name = _NAME.match(body.lstrip("!#"))
         rest = body.lstrip("!#")[name.end() :] if name else body
-        if "=" in rest or "[" in body or (rest.startswith(":") and rest[1:2] not in {"-", "+", "?"}):
+        if (
+            body.startswith("!")
+            or "=" in rest
+            or "[" in body
+            or (rest.startswith(":") and rest[1:2] not in {"-", "+", "?"})
+        ):
             return True
         index = text.find("${", index + 2)
     return False
+
+
+def _printf_may_set_a_variable(operands: list[Word]) -> bool:
+    """Return whether `printf` with these words may store a value: `-v NAME` does, and so does `%n` in the format.
+
+    The first operand decides. An option, or a word whose expansion the reading
+    does not follow, may be `-v` or may hold `%n`, so it counts as well.
+    """
+    if not operands:
+        return False
+    first = operands[0]
+    return (
+        first.value.startswith("-")
+        or (first.kind == "unresolvable" and _expands(first.value))
+        or _PRINTF_STORES.search(first.value.replace("%%", "")) is not None
+    )
 
 
 def _settleable(tokens: list[_Token], segments: list[Segment]) -> frozenset[str]:
     """Return the names whose one plain assignment in the command may settle their value.
 
     A name qualifies when the command refers to it and holds one word of the
-    shape `NAME=` for it, and no `NAME+=`, `NAME[…]=`, or loop header names it.
+    shape `NAME=` for it, and no `NAME+=` or loop header names it.
     No name qualifies where anything in the command may set a variable in a way
     the words do not show: a builtin that does, a function definition, a
-    program named by an expansion, arithmetic, an expansion that assigns, a
-    descriptor stored in a variable, or an assignment to one of bash's own
-    variables. `segments` is the reading of `tokens` with no name settled.
+    program named by an expansion, arithmetic, an array subscript or value, an
+    expansion that assigns, a descriptor stored in a variable, or an assignment
+    to one of bash's own variables. `segments` is the reading of `tokens` with
+    no name settled.
     """
     referenced = {reference.name for token in tokens for reference in token.references}
     if not referenced:
@@ -1341,6 +1398,9 @@ def _settleable(tokens: list[_Token], segments: list[Segment]) -> frozenset[str]
             return frozenset()
         end = None if token.here_document else _assignment_end(token.raw)
         name = _NAME.match(token.value if names_loop else token.raw) if names_loop or end is not None else None
+        if end is not None and ("[" in token.raw[:end] or token.raw.startswith("(", end)):
+            # A subscript is arithmetic, in `NAME[…]=` and in each `[…]=` of an array value.
+            return frozenset()
         if name is not None:
             if is_bash_variable(name.group()):
                 return frozenset()
@@ -1359,7 +1419,10 @@ def _settleable(tokens: list[_Token], segments: list[Segment]) -> frozenset[str]
             return frozenset()
         if rest[0].value in _VARIABLE_SETTERS:
             return frozenset()
-        if rest[0].value == "printf" and any(word.value.startswith("-v") for word in rest[1:]):
+        if rest[0].value == "printf" and _printf_may_set_a_variable(rest[1:]):
+            return frozenset()
+        # `test -v NAME[…]` evaluates the subscript.
+        if rest[0].value in {"test", "["} and any(word.value == "-v" for word in rest[1:]):
             return frozenset()
     return frozenset(name for name in referenced if plain.get(name) == 1 and name not in other)
 
@@ -1435,7 +1498,12 @@ def leads_as_assignment(word: Word) -> bool:
 
 
 def command_position(words: list[Word]) -> list[Word] | None:
-    """Return the words from the command word on; `None` where `command -v` only looks one up."""
+    """Return the words from the command word on; `None` where `command -v` only looks one up.
+
+    The result holds no redirection, since bash takes one out wherever it
+    stands, as in `>/dev/null cd sub` and `command >/dev/null cd sub`.
+    """
+    words = [word for word in words if word.redirection is None]
     index = 0
     while index < len(words) and (leads_as_assignment(words[index]) or _reserved(words[index])):
         index += 1
@@ -1466,7 +1534,7 @@ def _directory_effect(words: list[Word]) -> tuple[str, list[Word]] | object | No
         return _UNKNOWN
     if rest[0].value not in {"cd", "pushd", "popd"}:
         return None
-    return rest[0].value, [word for word in rest[1:] if word.kind != "redirection target"]
+    return rest[0].value, rest[1:]
 
 
 def _target(words: list[Word]) -> str | object:
@@ -1747,7 +1815,8 @@ def _lex(tokens: list[_Token], cwd: str | None, settleable: frozenset[str]) -> l
             and previous in {None, ";"}
             and separator in {";", "&&"}
         ):
-            settled.update(assigned)
+            # An empty value leaves nothing for an unquoted reference to pass.
+            settled.update({name: value for name, value in assigned.items() if name in settleable and value})
         assigned.clear()
         previous = separator
         if separator == "(" and _timed(segment):
@@ -1960,9 +2029,7 @@ def _lex(tokens: list[_Token], cwd: str | None, settleable: frozenset[str]) -> l
         is_command = not has_command and not assigns and redirect is None
         if assigns and redirect is None and produced is not None and len(produced) == 1 and not token.active:
             name, _, value = produced[0].partition("=")
-            # An empty value leaves nothing for an unquoted reference to pass.
-            if name in settleable and value and name not in assigned:
-                assigned[name] = value
+            assigned[name] = value
         if produced is None:
             segment.append(replace(unresolvable(token), assigns=assigns))
         else:

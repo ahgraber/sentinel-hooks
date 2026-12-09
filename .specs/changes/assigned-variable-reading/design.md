@@ -24,14 +24,17 @@
 
 **Chosen:** the lexer reads a command that holds a reference twice.
 The first reading resolves no reference.
-From its tokens and segments, one function names the candidates: the names the command refers to and assigns in exactly one word of the shape `NAME=`, with no `NAME+=`, `NAME[…]=`, or loop header for the same name.
+From its tokens and segments, one function names the candidates: the names the command refers to and assigns in exactly one word of the shape `NAME=`, with no `NAME+=` or loop header for the same name.
 No name is a candidate when the command holds any of these:
 
-- a segment whose program is `eval`, `source`, `.`, `trap`, `shopt`, `export`, `declare`, `typeset`, `local`, `readonly`, `unset`, `read`, `mapfile`, `readarray`, `getopts`, `let`, `set`, or `wait`, with or without `command`, `builtin`, or a redirection before it;
+- a segment whose program is `eval`, `source`, `.`, `trap`, `shopt`, `export`, `declare`, `typeset`, `local`, `readonly`, `unset`, `read`, `mapfile`, `readarray`, `getopts`, `let`, `set`, `wait`, `compgen`, or `enable`, with or without `command` or `builtin` before it;
 - a `printf` whose first operand is an option, holds an expansion the first reading does not follow, or holds a `%n` conversion: `-v NAME` stores the output in a variable, `%n` stores a count in one, and an expansion may supply either;
+- a `test` or `[` with a `-v` operand, since `test -v NAME[…]` evaluates the subscript;
 - a segment whose program is named by an expansion, which may name any of those;
 - a function definition, or `coproc`;
 - an arithmetic command, a conditional expression, an arithmetic expansion, or a `${…}` expansion that assigns or holds a subscript or a substring offset, each of which bash evaluates as arithmetic;
+- an assignment word with a subscript or an array value, `NAME[…]=` or `NAME=(…)`, since bash evaluates each subscript as arithmetic, which can assign another name;
+- an indirect expansion, `${!NAME}`, which reads the name its value holds, subscript included;
 - a redirection that stores its descriptor in a variable (`{name}>file`);
 - an assignment, or a loop header, that names one of bash's own variables.
 
@@ -39,8 +42,9 @@ The second reading settles a candidate when it ends a segment that holds only as
 The segment may assign other names beside the candidate, as in `A=/a B=/b; cat $A`.
 From that point a reference to the name can be resolved.
 
-The function that finds a segment's program skips a redirection before the command word, so `>/dev/null read SK` is read as `read`.
+The function that finds a segment's program leaves out every redirection, wherever it stands, so `>/dev/null read SK` and `command >/dev/null read SK` are read as `read`.
 The same function tells the lexer that a segment runs `cd`, so `>/dev/null cd sub` changes the directory of the segments after it.
+A test runs `compgen -b` in each installed bash and fails on a builtin that is in neither list: the builtins above, or the ones the test names as setting no variable.
 
 **Rationale:** the first reading already says which word of each segment is the program, so an operand named `read` or `.` (as in `cp $SK/x .`) stops nothing, and a program named `read` stops every resolution, wherever it stands.
 A check of the tokens alone cannot tell the two apart.
@@ -67,6 +71,7 @@ The resolved token carries the value in place of each reference and no longer co
 A value that holds a pattern character is marked as a literal glob, as quoted text is today.
 A value that reaches the word outside double quotes is refused where it holds white space, a pattern character, or a backslash.
 A tilde in an assignment's value is expanded by the rule for a word: only where nothing before the first `/` is quoted, so `D=~"/docs"` assigns `~/docs` as written.
+A tilde after a `:` is left unresolved where a quote or an escape stands before it in the value, since the lexer does not record whether that `:` is quoted, and bash expands no tilde after a quoted `:`.
 Where every reference is settled and the existing steps still cannot resolve the word, as for a brace expansion beside a reference, the unresolvable word carries the values, so a path hook sees the paths they name.
 
 **Rationale:** bash expands a parameter before it expands a pathname pattern, so `$SK/*.md` is the pattern `<value>/*.md`, and the lexer's pattern step already reads that.

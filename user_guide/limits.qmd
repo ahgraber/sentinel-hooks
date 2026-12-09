@@ -12,7 +12,7 @@ A command whose effect is not visible in its text can therefore get past Sentine
 
 - a program given to an interpreter, such as `uv run python -c 'print(open(".env").read())'`
 - a file name kept in a variable that Sentinel cannot read as its value, such as `export f=.env; cat "$f"`.
-  Sentinel reads a variable as its value only when the command sets it once, on a line of its own or before `;`, to text with no other variable in it, as in `f=.env; cat "$f"`, which it refuses
+  Sentinel reads a variable as its value only when the command sets it once, on a line of its own or before `;` or `&&`, to text with no other variable in it, as in `f=.env; cat "$f"`, which it refuses
 - a command inside `bash -c` or `eval`
 - a symbolic link that points to a secret
 - a recursive search of a directory that holds a secret, such as `grep -r token ~`

@@ -232,8 +232,9 @@ def _recognized(reading: bash_commands.Reading, segment: bash_commands.SegmentRe
     """Whether a segment is a recognized read, a recognized run, or does nothing but redirect.
 
     No segment is recognized in a command that assigns one of bash's own
-    variables or a name the session exports: bash may then run another binary
-    for a name, pass other words, or hand a program a hidden input.
+    variables, a name the session exports, or a name programs read as a
+    setting: bash may then run another binary for a name, pass other words,
+    or hand a program a hidden input.
     """
     return (
         not reading.has_builder

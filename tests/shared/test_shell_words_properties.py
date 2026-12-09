@@ -153,25 +153,29 @@ def test_bash_runs_only_the_words_the_lexer_handed(probe, command):
 @example(command="SK='/a b'; cat \"$SK\"/* $SK")
 @example(command="SK=-n; cat $SK; N=x; head ${N}aude/settings.json")
 @example(command="SK=~/x; cat $SK; N='~/x'; head $N")
+@example(command="SK=/a; N=/b; N=/c; cat $SK/x $N $SK/y")
 def test_bash_passes_the_word_the_lexer_resolved(probe, command):
-    """A program whose words are all resolved receives those words, wherever a variable supplied one."""
+    """A program receives each word the lexer resolved, in order, wherever a variable supplied one.
+
+    Where every word is resolved, it receives those words and no other.
+    """
     segments = lex(command, str(probe.work))
     assert segments is not None, command
     resolved = {
-        segment[0].value: _handed(segment)
+        segment[0].value: _handed([word for word in segment if word.kind != "unresolvable"])
         for segment in segments
-        if segment[0].kind == "command" and all(word.kind != "unresolvable" for word in segment)
+        if segment[0].kind == "command"
     }
+    whole = {segment[0].value for segment in segments if all(word.kind != "unresolvable" for word in segment)}
 
     observed = probe.run(command)
 
-    assert all(
-        invocation.words == resolved[invocation.program] for invocation in observed if invocation.program in resolved
-    ), (
-        command,
-        resolved,
-        observed,
-    )
+    for invocation in observed:
+        if invocation.program in resolved:
+            passed = iter(invocation.words)
+            assert all(word in passed for word in resolved[invocation.program]), (command, resolved, observed)
+        if invocation.program in whole:
+            assert invocation.words == resolved[invocation.program], (command, resolved, observed)
 
 
 @pytest.mark.parametrize(
