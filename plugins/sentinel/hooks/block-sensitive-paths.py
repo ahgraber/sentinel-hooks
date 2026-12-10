@@ -29,6 +29,7 @@ from guarded_paths import (
     expand,
     load_manifest,
     spellings,
+    user_can_change,
     with_user_policy,
 )
 from hook_response import Decision, invoking_agent, respond, supports_ask
@@ -124,22 +125,6 @@ ZERO_ACCESS_FILES_RE = re.compile(
 
 # The only class subject to the package-directory exemption.
 NAME_PATTERN_RE = re.compile(r"credentials|secret", re.IGNORECASE)
-
-
-def user_can_change(forms: Iterable[str]) -> bool:
-    """Return whether the user running the hook may change the file any of `forms` names.
-
-    A spelling that does not exist, or holds text the shell would expand, such as
-    `$PWD`, says nothing about the file a command reaches, so it counts as changeable.
-    The directory counts because an in-place edit such as `sed -i` renames a new file
-    over the old one.
-    """
-    for form in forms:
-        if not os.path.isabs(form) or not os.path.lexists(form):
-            return True
-        if os.access(form, os.W_OK) or os.access(os.path.dirname(form), os.W_OK):
-            return True
-    return False
 
 
 def _excused_for_read(read_only: bool, forms: Iterable[str]) -> frozenset[str]:

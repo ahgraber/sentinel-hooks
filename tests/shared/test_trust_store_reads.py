@@ -8,11 +8,13 @@ import json
 import os
 from pathlib import Path
 
+import guarded_paths
 from guarded_paths import Exceptions
 from hermetic import load_hook
 import pytest
 
 SURFACE = "sensitive-path-trust-store"
+OWNER_ID = guarded_paths.owner_id
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,8 @@ def world(tmp_path, monkeypatch):
         {"exceptions": [{"surface": SURFACE, "pattern": pattern, "reason": "a test bundle"} for pattern in patterns]}
     )
     monkeypatch.setattr(hook, "TRUST_STORES", exceptions[SURFACE])
+    # A test cannot create a file another user owns, so root stands in as the owner of every path here.
+    monkeypatch.setattr(guarded_paths, "owner_id", lambda path: 0)
     yield World(hook, root, system, link, repointed, dist, venv, in_ssh, absent)
     for path in frozen:
         path.parent.chmod(0o755)
@@ -101,6 +105,20 @@ def test_trust_store_the_user_can_change_is_refused(world, monkeypatch, capsys):
     status, err = read(world, monkeypatch, capsys, world.venv)
     assert status == 2
     assert "Do NOT attempt" in err
+
+
+def test_a_trust_store_the_user_owns_is_refused_though_no_one_can_write_it(world, monkeypatch, capsys):
+    """Validates: TrustStoreTheUserOwnsIsRefusedThoughReadOnly, with the real owner of a read-only file."""
+    monkeypatch.setattr(guarded_paths, "owner_id", OWNER_ID)
+    assert read(world, monkeypatch, capsys, world.system)[0] == 2
+
+
+def test_a_trust_store_whose_owner_cannot_be_read_counts_as_changeable(world, monkeypatch, capsys):
+    def denied(path: str) -> int:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(guarded_paths, "owner_id", denied)
+    assert read(world, monkeypatch, capsys, world.system)[0] == 2
 
 
 @pytest.mark.parametrize(

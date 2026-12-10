@@ -40,6 +40,7 @@ The change that lands second builds on what the first left.
 - The Bash read judgment in `block-sensitive-paths.py` (`_bash_refusal` and the read-form refusal) and the egress path rule in `block-leaks.py`: `trust-store-reads` and `program-semantics-table`.
   `trust-store-reads` lands first, because it is much smaller.
   `program-semantics-table` keeps its trust-store verdicts in its verdict table, and adds to `sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration` the condition that the catalog shows the tool only reads the trust store and does not pass its contents to its output.
+  It also narrows the `block-leaks` exception for a trust store the user can change to a word that carries `path-load`: `trust-store-reads` excuses such a bundle in any word, so an upload such as `curl -F f=@<venv bundle>` passes.
 
 ## Not scheduled
 

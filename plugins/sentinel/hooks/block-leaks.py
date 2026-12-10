@@ -97,20 +97,26 @@ try:
 except Exception:  # noqa: BLE001 -- a manifest that fails to load or validate excuses no trust store
     TRUST_STORES = None
 
-# The characters that end a path word on each side: the boundaries `CRED_PATH_IN_CMD_RE` uses.
-_TOKEN_START = frozenset(" \t\n\"'=@")
+# The characters that end a word on each side.
+_TOKEN_START = frozenset(" \t\n\"'")
 _TOKEN_END = _TOKEN_START | frozenset(";|&)")
+# What comes before the path in `--cacert=<path>`, `f=@<path>`, `-d@<path>`, or `@<path>`:
+# text with no `/` up to the first `=` or `@`, then an `@`. A `/` before either means
+# the sign is part of the path, as in `/opt/homebrew/etc/openssl@3/cert.pem`.
+_PATH_PREFIX = re.compile(r"[^/=@]*[=@]@?")
 
 
 def _enclosing_token(command: str, match: re.Match) -> str:
-    """Return the whole path word a match ends in, split at whitespace, a quote, `=`, or `@`."""
+    """Return the whole path a match ends in: its word, without a leading assignment or `@`."""
     start = match.start()
     while start > 0 and command[start - 1] not in _TOKEN_START:
         start -= 1
     end = match.end()
     while end < len(command) and command[end] not in _TOKEN_END:
         end += 1
-    return command[start:end]
+    word = command[start:end]
+    prefix = _PATH_PREFIX.match(word)
+    return word[prefix.end() :] if prefix else word
 
 
 def _names_a_trust_store(command: str, match: re.Match, cwd: str | None) -> bool:

@@ -114,23 +114,36 @@ The form-only check needs no edit when a surface is added.
 
 ### Decision: WhetherTheUserCanChangeTheFile
 
-**Chosen:** `user_can_change(forms)` is true where any spelling meets one of these:
+**Chosen:** `user_can_change(forms)` in `guarded_paths.py` is true where any spelling meets one of these:
 
 - It does not exist, by `os.path.lexists`.
 - It holds text the lexer could not resolve.
 - `os.access(spelling, os.W_OK)` is true.
-- `os.access(os.path.dirname(spelling), os.W_OK)` is true.
+- `os.access(<the directory that holds it>, os.W_OK)` is true.
+- The hook's effective user owns the spelling itself, by `os.lstat`, or the directory that holds it.
+- Its owner cannot be read.
+
+Where the platform has no user IDs, as on Windows, every spelling counts as changeable.
 
 **Rationale:** an in-place edit such as `sed -i` writes a new file and renames it over the old one, which needs write access to the directory and not to the file, so the directory counts.
 `os.access` reports the permissions of the user that runs the hook, which is the user that runs the agent's commands.
+Write access alone is not enough.
+An owner can grant itself write access, so `chmod -R a-w` on a bundle's directory, which the hooks let through, would make a bundle the user owns readable.
+And `os.access` answers for the process's sandbox: inside a sandbox it reports a file the user owns outside the writable folders as unwritable.
+A probe on 2026-12-09 showed both: `chmod -R a-w <venv>/…/certifi` passes both hooks, and a sandboxed `os.access` reports the user's Homebrew bundle directory as unwritable.
+The owner of a file reads the same inside a sandbox.
 A spelling that does not exist, or holds `$PWD`, says nothing about the file the command reaches, so the hook cannot show that the file is out of reach.
 A probe on 2026-12-06 showed that `export SSL_CERT_FILE=$PWD/.venv/…/certifi/cacert.pem` yields only such spellings; without this rule it would proceed.
-`program-semantics-table` uses the same criterion for a trusted program directory.
+The function lives in `guarded_paths.py`, so every hook that asks whether the user can change a path asks it the same way.
+`block-leaks` asks it when `program-semantics-table` narrows its exception for a bundle the user can change, and `program-semantics-table`'s trusted program directories and `path-directory-guarding`'s user-changeable `PATH` directories ask the same question.
+The user decided the ownership rule on 2026-12-09, a requirement change made during verification.
+It refuses the Nix bundles of a single-user Nix install, where the user owns `/nix/store`; NixOS and the macOS installers run Nix as a multi-user install, where root owns it.
 
 **Alternatives considered:**
 
 - Check the file only: `sed -i` succeeds in a writable directory on a file the user cannot write.
-- Check ownership by root: permission bits and ACLs decide who can write, not the owner.
+- Check write access only: a bundle the user owns and made read-only is readable, and a sandboxed hook reads every file outside its writable folders as unchangeable.
+- Check ownership by root alone: permission bits and ACLs also decide who can write, so a root-owned file in a directory the user can write is still in reach.
 
 ### Decision: TheTrustStoreExcusalCoversEverySpelling
 
@@ -160,15 +173,29 @@ The user decided this on 2026-12-06, a requirement change made during implementa
 ### Decision: BlockLeaksExcusesTrustStoresByToken
 
 **Chosen:** `block-leaks.py` loads the shipped manifest with `load_manifest` and builds the trust-store matcher through `Exceptions.from_manifest`.
-For each `CRED_PATH_IN_CMD_RE` match, it takes the enclosing token: the text between the nearest whitespace, quote, `=`, or `@` on each side.
+For each `CRED_PATH_IN_CMD_RE` match, it takes the enclosing token: the word between the nearest whitespace or quote on each side, without a leading prefix that holds no `/` and ends at the first `=` or `@`, and without one `@` after that prefix.
 It resolves the token against the payload's `cwd`, and excuses the match where every spelling of the token is covered.
 The rule refuses where any match is not excused.
 A manifest that fails to load or validate gives no trust-store matcher, so the rule refuses as it does today.
 
 **Rationale:** the regex match ends at the file name, so the matcher needs the whole path.
-The delimiters are the ones the regex already treats as boundaries, and they split `--cacert=<path>`, `SSL_CERT_FILE=<path>`, and `http.sslCAInfo=<path>`.
+The prefix rule takes the path from `--cacert=<path>`, `SSL_CERT_FILE=<path>`, `http.sslCAInfo=<path>`, `f=@<path>`, and `-d@<path>`.
+A `=` or `@` after a `/` is part of the path, as in `/opt/homebrew/etc/openssl@3/cert.pem`.
+Splitting at every `=` or `@` cut that declared path to `3/cert.pem`, so the rule refused it, and cut `/srv/keys@/etc/ssl/cert.pem` to a declared path, so the rule excused a file no declaration covers.
+A longer token can only fail to match a declaration, so an error in finding the path refuses the command.
+A relative path such as `openssl@3/cert.pem` loses its first directory and is refused.
 The user kept `block-leaks`' own extension list on 2026-12-06, so this change excuses trust stores and changes nothing else in the rule.
-`block-leaks` excuses a declared trust store whoever can change it: it judges what a command sends to a remote host, not what reaches the agent's context, and `curl --cacert <bundle>` uses the bundle without printing it, which the user's rule for bundles the user can change allows.
+`block-leaks` excuses a declared trust store whoever can change it: it judges what a command sends to a remote host, not what reaches the agent's context, and `curl --cacert <bundle>` uses the bundle without printing it.
+The rule cannot tell a CA option from an upload, so it also excuses `curl -F f=@<bundle>`, `--data-binary @<bundle>`, and `-T <bundle>`.
+For a bundle the user can change, an upload to a server that echoes the request puts the bundle's contents in the agent's context, which the user's 2026-12-06 decision on such bundles excludes.
+The user accepted this on 2026-12-09, because refusing such a bundle to `block-leaks` would restore the refusal of `curl --cacert <venv bundle>` that this change removes.
+The agent must choose to upload the bundle to an echo service before altered contents reach it.
+`program-semantics-table` closes the gap: with each word typed by effect, the rule excuses a bundle the user can change only where the word that names it carries `path-load`.
+
+**Alternatives considered:**
+
+- Excuse a bundle the user can change only in a CA option, such as `--cacert`, `SSL_CERT_FILE=`, or `http.sslCAInfo=`: `block-leaks` would keep its own list of program options, which `program-semantics-table` replaces.
+- Excuse only a bundle the user cannot change, as a read is: `curl --cacert <venv bundle>` and `--cacert` with a Homebrew bundle are refused again.
 
 The rule's expression matches its boundaries with lookarounds rather than consuming them.
 The rule refuses where any match is not excused, so every match must be found; a consumed delimiter hid a second path one space after the first, as in `--cacert <bundle> --key client.pem`.
@@ -221,5 +248,7 @@ block-sensitive-paths.py               block-leaks.py
 - **A platform's link chain has a hop that is not declared**: the read is refused, as it is without this change.
   The hop test runs on each test machine.
 - **The agent runs as root**: every file is changeable, so only a recognized read proceeds.
-- **A sandbox denies a write that `os.access` reports as allowed**: the file counts as changeable, the stricter direction.
+- **A sandbox denies a write to a file the user owns**: `os.access` reports it unwritable, and ownership still counts it as changeable.
+- **A sandbox denies reading a file's owner**: the file counts as changeable, the stricter direction.
 - **Tests run as root**: the tests of a file the user cannot change skip where the effective user ID is 0.
+- **A test cannot create a file another user owns**: the tests replace `guarded_paths.owner_id` so that root owns the files they create, and one test reads the real owner to show that a read-only file the user owns is refused.

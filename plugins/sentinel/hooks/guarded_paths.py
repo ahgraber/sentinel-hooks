@@ -442,6 +442,41 @@ def spellings(path: str) -> tuple[str, ...]:
     return tuple(result)
 
 
+def owner_id(path: str) -> int:
+    """Return the id of the user who owns `path` itself, not the file a link there names."""
+    return os.lstat(path).st_uid
+
+
+def user_can_change(forms: Iterable[str]) -> bool:
+    """Return whether the user running the hook may change the file any of `forms` names.
+
+    The user can change a spelling where the user can write the file or the directory
+    that holds it, or owns either one. An owner can grant itself write access, so a file
+    it made read-only is still in its reach; and a write check answers for the process's
+    sandbox, not for the file. The directory counts because an in-place edit such as
+    `sed -i` renames a new file over the old one.
+
+    A spelling that does not exist, holds text the shell would expand, such as `$PWD`,
+    or whose owner cannot be read says nothing about the file a command reaches, so it
+    counts as changeable. Without user ids, as on Windows, every spelling does.
+    """
+    if not hasattr(os, "geteuid"):
+        return True
+    user = os.geteuid()
+    for form in forms:
+        if not os.path.isabs(form) or not os.path.lexists(form):
+            return True
+        directory = os.path.realpath(os.path.dirname(form))
+        if os.access(form, os.W_OK) or os.access(directory, os.W_OK):
+            return True
+        try:
+            if user in (owner_id(form), owner_id(directory)):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 @functools.cache
 def folds_case(path: str) -> bool:
     """Return whether `path` resides on a case-insensitive filesystem."""

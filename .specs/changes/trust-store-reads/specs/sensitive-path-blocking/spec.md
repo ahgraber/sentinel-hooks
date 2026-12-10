@@ -21,8 +21,9 @@ A spelling that no declaration covers refuses the read, as the extension rule re
 The exception excuses only the extension rule.
 A declared path inside a credential directory is still refused by that rule.
 
-The user can change a spelling where the user running the hook can write the file or the directory that holds it.
-A spelling that does not exist, or that holds text the hook cannot resolve, such as `$PWD`, counts as one the user can change, because the hook cannot show that the file it stands for is out of the user's reach.
+The user can change a spelling where the user running the hook can write the file or the directory that holds it, or owns either one.
+An owner can grant itself write access, so a file the user owns stays in the user's reach whatever its permissions say.
+A spelling that does not exist, that holds text the hook cannot resolve, such as `$PWD`, or whose owner the hook cannot read counts as one the user can change, because the hook cannot show that the file it stands for is out of the user's reach.
 
 A trust store the user can change, such as a Homebrew bundle or a `certifi` bundle in a virtual environment, gets no exception from any tool or command.
 The user decided on 2026-12-06 that the contents of such a bundle do not pass into the agent's context.
@@ -51,6 +52,12 @@ A refusal of a trust-store read SHALL keep the stop form of `hook-interface` `Bl
 - **GIVEN** a declared trust store the user can change, such as `.venv/lib/python3.12/site-packages/certifi/cacert.pem`
 - **WHEN** a `Read` tool call targets it, or a shell command names it to `cat`, `head`, `sed -n 1p`, or `uv pip install --cert`
 - **THEN** the call is refused in the stop form
+
+#### Scenario: TrustStoreTheUserOwnsIsRefusedThoughReadOnly
+
+- **GIVEN** a declared trust store that the user owns, and that neither the user nor anyone else can write, as after `chmod -R a-w` on its directory
+- **WHEN** a `Read` tool call targets it
+- **THEN** the read is refused
 
 #### Scenario: TrustStoreWriteIsRefused
 
