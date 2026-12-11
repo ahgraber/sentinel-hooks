@@ -87,3 +87,28 @@ The user reads its output before sharing it, because it describes an employer's 
 
 The other switch-off values rest on documentation or source.
 A probe for one is a settings file with the value set, a session in that harness, and a check of whether Sentinel's hooks ran.
+
+## What does Antigravity do with a hook's answers?
+
+`antigravity-probe.sh` builds a probe plugin whose `PreToolUse` hook answers by the file the agent is asked to create, and records its working directory, `PLUGIN_ROOT`, and input.
+A file that exists afterward is a call that proceeded.
+The script needs `jq`.
+
+The `print` and `skip` runs put the plugin in the workspace's `.agents/plugins/`, with one more hook in the workspace's `.agents/hooks.json`, and change no file outside a temporary folder.
+The `installed` and `auto` runs install the plugin with `agy plugin install`, as a user installs Sentinel, and uninstall it when the run ends.
+They use an installed plugin because a workspace's own hooks load only after the user trusts the folder, and a conversation started before then runs without them.
+`agy` records every conversation under `~/.gemini/antigravity-cli/`.
+
+| Run                                 | What it shows                                                                                                                                                                                                                                                  | Last result                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sh antigravity-probe.sh print`     | A hook that exits 1, runs past its time limit, prints text that is not JSON, or prints an unknown `decision`; a `deny` beside an `auto_approve` from the same plugin and from the workspace; a group with `"enabled": false`; `force_ask` with no user present | `agy` 1.5.28: a hook that exits 1, times out, prints text that is not JSON, or prints an unknown `decision` is passed over, and the call proceeds. A `deny` ends the run of hooks; an `auto_approve` does not, and a later `deny` refuses the call. A group with `"enabled": false` does not run. `force_ask` with no user refuses. |
+| `sh antigravity-probe.sh skip`      | Whether hooks run under `--dangerously-skip-permissions`                                                                                                                                                                                                       | `agy` 1.5.28: the hooks ran, and a `deny` refused the call.                                                                                                                                                                                                                                                                         |
+| `sh antigravity-probe.sh installed` | Whether a remembered approval answers a later `ask` and a later `force_ask`; where a `SessionStart` hook's `errorMessage` and `systemMessage` steps appear                                                                                                     | `agy` 1.5.28: a session-wide approval answered a later `ask` with no question; `force_ask` asked again. `errorMessage` shows the user an error at session start; `systemMessage` reaches the model.                                                                                                                                 |
+| `sh antigravity-probe.sh auto`      | Whether the `auto` mode answers a hook's `force_ask` without the user                                                                                                                                                                                          | `agy` 1.5.28: `force_ask` reached the user.                                                                                                                                                                                                                                                                                         |
+
+`allow.txt` is the control.
+If the `print` run does not create it, `agy` refused the writes for its own reasons, and the other results of that run say nothing about the hooks.
+
+The script ends by printing each conversation's steps from `agy`'s transcript, `transcript_full.jsonl` in the folder the hook input names in `transcriptPath`.
+A step that waits for the user shows the wait between its "Created At" and "Completed At" times, and a refused step names who refused it, such as "user denied permission".
+Read the answers to the interactive runs there, rather than from what the user remembers.
