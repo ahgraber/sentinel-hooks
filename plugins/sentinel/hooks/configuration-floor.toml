@@ -24,7 +24,7 @@
 #
 # [[harnesses.<id>.values]]
 #   key       the setting, as a dotted path
-#   kind      "setting" (the default), "plugin-entry", "codex-hook-state", or "pi-package-filter"
+#   kind      "setting" (the default), "plugin-entry", "codex-hook-state", "pi-package-filter", or "excluded-plugin"
 #   is        for a setting: the values that have the effect
 #   unset     true when leaving the setting unset has the effect too
 #   set-to    for an unset setting: the value the report tells the user to set, which does not have the effect
@@ -33,6 +33,8 @@
 #   scopes    the file scopes the harness reads this setting from; every scope when absent
 #   field     for a plugin entry that is a table: the key that switches it off
 #   default-entry  for plugin entries: the entry that applies to a plugin with no entry of its own
+#   directory  for an excluded plugin: the folder the harness installs plugins in. A list entry names
+#              Sentinel by its folder name, or, with a `/`, by the end of its folder's path.
 #   effect    what the value does, as the report states it
 #   evidence  "probe", "source", or "documentation"
 #   source    where that evidence is
@@ -254,3 +256,34 @@ effect = "leaves Sentinel's extension unloaded"
 evidence = "probe"
 source = "evidence/pi-extension-switched-off.txt; Pi's docs/packages.md for an empty `extensions` list"
 checked = 2026-11-10
+
+[harnesses.antigravity]
+name = "Antigravity"
+version = "1.5.29"
+home = "~/.gemini"
+format = "json"
+# Antigravity reads `plugins.json` in every `.agents/` folder from the project root to the working directory.
+files = [
+  { scope = "user", path = "{agent}/config/config.json" },
+  { scope = "user", path = "{agent}/config/plugins.json" },
+  { scope = "project", path = "{project}/.agents/plugins.json" },
+]
+
+[[harnesses.antigravity.values]]
+key = "plugins"
+kind = "plugin-entry"
+field = "enabled"
+scopes = ["user"]
+effect = "switches the Sentinel plugin off"
+evidence = "probe"
+source = "the antigravity-support change's evidence/hook-probe.md, `disabled` run with agy 1.5.28: no hook of the disabled plugin ran"
+checked = 2026-12-11
+
+[[harnesses.antigravity.values]]
+key = "exclude"
+kind = "excluded-plugin"
+directory = "~/.gemini/config/plugins"
+effect = "leaves the Sentinel plugin unloaded"
+evidence = "probe"
+source = "the antigravity-support change's evidence/hook-probe.md, `settings-switch` run with agy 1.5.29, for a workspace `.agents/plugins.json`; Antigravity's json_configs.md for `~/.gemini/config/plugins.json` and for matching by name or path suffix"
+checked = 2026-12-13

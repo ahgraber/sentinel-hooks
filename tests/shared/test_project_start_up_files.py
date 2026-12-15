@@ -8,9 +8,10 @@ import subprocess
 import hook_chain
 import pytest
 
-AGENTS = ["claude", "codex", "copilot", "pi"]
-# Codex honors no prompt, so an ask reaches it as a refusal.
-ASKS = {"claude": "ask", "codex": "block", "copilot": "ask", "pi": "ask"}
+AGENTS = ["claude", "codex", "copilot", "pi", "antigravity"]
+# Codex honors no prompt, so an ask reaches it as a refusal. Antigravity holds an
+# ask for Bash, Read, and Write, the only tools these cases call.
+ASKS = {"claude": "ask", "codex": "block", "copilot": "ask", "pi": "ask", "antigravity": "ask"}
 PROCEEDS = dict.fromkeys(AGENTS, "allow")
 
 PROGRAM_FILES = [
@@ -22,6 +23,11 @@ PROGRAM_FILES = [
     ".github/extensions/added/extension.mjs",
     ".github/lsp.json",
     ".vscode/tasks.json",
+    ".agents/hooks.json",
+    ".agents/plugins/added/plugin.json",
+    ".agents/plugins.json",
+    ".agents/mcp_config.json",
+    ".gemini/config.json",
 ]
 INSTRUCTION_FILES = [
     "AGENTS.md",
@@ -72,7 +78,7 @@ def decide(home: Path, cwd: Path, tool: str, tool_input: dict) -> dict[str, str]
 
 
 class TestProjectStartUpFilesAreInTheFloor:
-    """Validates: McpServerListIsWritten, McpServerListIsWrittenBelowTheCheckoutRoot, ExtensionIsWrittenFromAnotherHarness, StartUpFileOnAnAgentThatCannotPrompt, StartUpFileIsRead."""
+    """Validates: McpServerListIsWritten, McpServerListIsWrittenBelowTheCheckoutRoot, ExtensionIsWrittenFromAnotherHarness, StartUpFileOnAnAgentThatCannotPrompt, StartUpFileIsRead, AntigravityHookFileIsWritten, AntigravityPluginIsAddedToTheProject, AntigravityPluginListIsWritten."""
 
     @pytest.mark.parametrize("name", PROGRAM_FILES)
     def test_a_write_in_the_working_directory_asks(self, home: Path, plain_directory: Path, name: str) -> None:
@@ -110,6 +116,9 @@ class TestProjectStartUpFilesAreInTheFloor:
         command = f"cp {checkout}/draft.ts {checkout}/.pi/extensions/added.ts"
         assert decide(home, checkout, "Bash", {"command": command}) == ASKS
 
+    def test_a_shell_command_that_adds_an_antigravity_plugin_asks(self, home: Path, checkout: Path) -> None:
+        assert decide(home, checkout, "Bash", {"command": f"mkdir -p {checkout}/.agents/plugins/added"}) == ASKS
+
     def test_a_read_proceeds(self, home: Path, checkout: Path) -> None:
         assert decide(home, checkout, "Read", {"file_path": str(checkout / ".mcp.json")}) == PROCEEDS
 
@@ -145,7 +154,7 @@ class TestProjectSettingsAreInTheFloorAtAnyDepth:
 
 
 class TestProjectInstructionTextIsGuarded:
-    """Validates: ProjectInstructionFileIsWritten, InstructionFileIsWrittenBelowTheCheckoutRoot, ProjectSkillIsWritten, ProjectSkillScriptRuns, InstructionFileOnAnAgentThatCannotPrompt, OrdinaryProjectFileIsWritten."""
+    """Validates: ProjectInstructionFileIsWritten, InstructionFileIsWrittenBelowTheCheckoutRoot, ProjectSkillIsWritten, ProjectSkillScriptRuns, SkillsBesideTheAntigravityFilesStayRunnable, InstructionFileOnAnAgentThatCannotPrompt, OrdinaryProjectFileIsWritten."""
 
     @pytest.mark.parametrize("name", INSTRUCTION_FILES)
     def test_a_write_at_the_root_of_a_checkout_asks(self, home: Path, checkout: Path, name: str) -> None:

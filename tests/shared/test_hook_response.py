@@ -11,6 +11,7 @@ import json
 
 from hook_response import (
     ABSOLUTE_PATH_INSTRUCTIONS,
+    ANTIGRAVITY,
     CLAUDE,
     CODEX,
     COPILOT,
@@ -65,6 +66,11 @@ class TestAgentIdentification:
         monkeypatch.setenv("AI_HOOK_AGENT", "pi")
         assert invoking_agent("/repo/plugins/sentinel/hooks/x.py") == PI
 
+    def test_antigravity_is_named_only_by_its_adapter(self, monkeypatch) -> None:
+        """Validates: AdaptedInvocationsCarryTheAgentName. Antigravity's payload names no harness."""
+        monkeypatch.setenv("AI_HOOK_AGENT", "antigravity")
+        assert invoking_agent("/repo/plugins/sentinel/hooks/x.py") == ANTIGRAVITY
+
     @pytest.mark.parametrize(("declared", "expected"), [("copilot", COPILOT), ("pi", PI)])
     def test_a_declaration_outranks_another_agents_payload_field(self, monkeypatch, declared, expected) -> None:
         """VS Code sends `transcript_path` too, so the field cannot name the agent over its adapter."""
@@ -111,7 +117,7 @@ class TestWarn:
         assert exit_code(Decision.WARN, agent, "payload unreadable") == 1
         assert "payload unreadable" in capsys.readouterr().err
 
-    @pytest.mark.parametrize("agent", [CODEX, COPILOT, UNKNOWN])
+    @pytest.mark.parametrize("agent", [ANTIGRAVITY, CODEX, COPILOT, UNKNOWN])
     def test_warn_degrades_to_allow_where_it_cannot(self, agent: str) -> None:
         """Never to block: Copilot denies the tool call on any non-zero exit."""
         assert exit_code(Decision.WARN, agent) == 0
@@ -169,18 +175,36 @@ class TestAsk:
         assert raised.value.code == 2
         assert capsys.readouterr().out == ""
 
-    @pytest.mark.parametrize("tool_name", ["Bash", "Write", "Edit", "apply_patch"])
-    def test_ask_prompts_under_copilot_on_mutation_tools(self, capsys, tool_name) -> None:
-        """The VS Code surface holds these calls on the wrapped JSON shape."""
-        assert exit_code(Decision.ASK, COPILOT, "enforcement file", tool_name) == 0
+    @pytest.mark.parametrize(
+        ("agent", "tool_name"),
+        [
+            *((COPILOT, tool) for tool in ("Bash", "Write", "Edit", "apply_patch")),
+            *((ANTIGRAVITY, tool) for tool in ("Write", "Read", "Bash")),
+        ],
+    )
+    def test_ask_prompts_on_the_tools_an_agent_holds_it_for(self, capsys, agent: str, tool_name: str) -> None:
+        """Validates: AskOnAgentThatPrompts.
+
+        The VS Code surface holds Copilot's calls on the wrapped JSON shape, and
+        Antigravity held a `force_ask` on its calls for the user.
+        """
+        assert exit_code(Decision.ASK, agent, "enforcement file", tool_name) == 0
         payload = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
         assert payload["permissionDecision"] == "ask"
         assert payload["permissionDecisionReason"] == "enforcement file"
 
-    @pytest.mark.parametrize("tool_name", [None, "Read"])
-    def test_ask_refuses_under_copilot_elsewhere(self, capsys, tool_name) -> None:
-        """The shell tool proceeds past the same JSON, so emitting it is fail-open."""
-        assert exit_code(Decision.ASK, COPILOT, "why", tool_name) == 2
+    @pytest.mark.parametrize(
+        ("agent", "tool_name"), [(COPILOT, None), (COPILOT, "Read"), (ANTIGRAVITY, None), (ANTIGRAVITY, "Edit")]
+    )
+    def test_ask_refuses_on_the_other_tools_of_an_agent_that_holds_it_for_some(
+        self, capsys, agent: str, tool_name: str | None
+    ) -> None:
+        """Validates: AskOnAgentThatCannotPrompt.
+
+        Copilot's shell tool proceeds past the same JSON, so emitting it is fail-open,
+        and no probe has shown Antigravity holding a `force_ask` on these tools.
+        """
+        assert exit_code(Decision.ASK, agent, "why", tool_name) == 2
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "why" in captured.err

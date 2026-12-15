@@ -4,7 +4,7 @@ import io
 import json
 from pathlib import Path
 
-from guarded_paths import GuardedLocations, PathPolicy, load_manifest
+from guarded_paths import Exceptions, GuardedLocations, PathPolicy, load_manifest
 from hermetic import build_world, install_policy, load_hook
 import pytest
 
@@ -217,3 +217,17 @@ def test_exception_covers_the_declared_file_alone(sensitive, tmp_path):
     elsewhere.parent.mkdir(parents=True)
     elsewhere.touch()
     assert sensitive.should_block(str(elsewhere))
+
+
+def test_declared_link_does_not_excuse_its_target(monkeypatch, tmp_path):
+    """Validates: DeclaredLinkDoesNotExcuseItsTarget."""
+    target = tmp_path / "deploy-secrets.sh"
+    target.touch()
+    declared = tmp_path / "render-secrets.sh"
+    declared.symlink_to(target)
+    exceptions = Exceptions.from_manifest(
+        {"exceptions": [{"surface": "sensitive-path-name-heuristic", "pattern": str(declared), "reason": "a test"}]}
+    )
+    hook = load_hook("block-sensitive-paths")
+    monkeypatch.setattr(hook, "NAME_HEURISTIC_EXCEPTIONS", exceptions["sensitive-path-name-heuristic"])
+    assert hook.should_block(str(declared))

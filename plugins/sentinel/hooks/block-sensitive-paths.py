@@ -12,7 +12,7 @@ symlink chains.
 Codex native read tools emit no PreToolUse and are not covered.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 import os
 import re
 import sys
@@ -22,12 +22,14 @@ import apply_patch
 import bash_commands
 from guarded_paths import (
     TOOL_VOCABULARY,
-    GuardedLocations,
+    Exceptions,
     ManifestError,
     PathPolicy,
     exempt_from_name_heuristic,
+    expand,
     load_manifest,
     spellings,
+    user_can_change,
     with_user_policy,
 )
 from hook_response import Decision, invoking_agent, respond, supports_ask
@@ -96,6 +98,8 @@ except Exception as _exc:  # noqa: BLE001 -- preserve independent checks and rep
     POLICY = None
     _MANIFEST = {}
     MANIFEST_ERROR = str(_exc)
+# `PathPolicy` validated the exceptions of a manifest it accepted; a manifest it refused declares none.
+EXCEPTIONS = Exceptions.from_manifest(_MANIFEST)
 
 AGENT_CREDENTIAL_RE = re.compile(
     # `(?!)` matches nothing; `main()` reports the manifest failure.
@@ -108,17 +112,11 @@ CRED_DIR_RE = re.compile(r"(?:^|[/\\])\.(?:ssh|aws|kube|gnupg|azure)(?:[/\\]|$)"
 
 # Apply exceptions only to the spelling that triggered the name heuristic; a
 # link must not borrow its target's exception.
-NAME_HEURISTIC_EXCEPTIONS = GuardedLocations(
-    exception["pattern"]
-    for exception in _MANIFEST.get("exceptions", ())
-    if exception.get("surface") == "sensitive-path-name-heuristic"
-)
-
-DOTENV_PLACEHOLDERS = frozenset(
-    exception["pattern"].lower()
-    for exception in _MANIFEST.get("exceptions", ())
-    if exception.get("surface") == "sensitive-path-dotenv-placeholder"
-)
+NAME_HEURISTIC_EXCEPTIONS = EXCEPTIONS["sensitive-path-name-heuristic"]
+PLACEHOLDER_SURFACE = "sensitive-path-dotenv-placeholder"
+DOTENV_PLACEHOLDERS = EXCEPTIONS[PLACEHOLDER_SURFACE]
+TRUST_STORE_SURFACE = "sensitive-path-trust-store"
+TRUST_STORES = EXCEPTIONS[TRUST_STORE_SURFACE]
 
 ZERO_ACCESS_FILES_RE = re.compile(
     r"(?:^|[/\\])\.(?:bash_history|zsh_history|sh_history|node_repl_history|python_history)$",
@@ -129,18 +127,43 @@ ZERO_ACCESS_FILES_RE = re.compile(
 NAME_PATTERN_RE = re.compile(r"credentials|secret", re.IGNORECASE)
 
 
-def _dotenv_refuses(path: str, reading: bool) -> bool:
-    """Apply the dotenv rule; a declared placeholder name escapes it only on a read."""
+def _excused_for_read(read_only: bool, forms: Iterable[str]) -> frozenset[str]:
+    """Return the exception surfaces whose condition holds for a read of the path spelled `forms`.
+
+    A placeholder is excused for a utility that only reads. A trust store is excused
+    where a declaration covers every spelling and the user can change none of them.
+    """
+    expanded = [expand(form) for form in forms]
+    excused = set()
+    if read_only:
+        excused.add(PLACEHOLDER_SURFACE)
+    if all(TRUST_STORES.matches_hop(form) for form in expanded) and not user_can_change(expanded):
+        excused.add(TRUST_STORE_SURFACE)
+    return frozenset(excused)
+
+
+def _dotenv_refuses(path: str, excused: frozenset[str]) -> bool:
+    """Apply the dotenv rule; a declared placeholder name escapes it where its surface is excused."""
     if not DOTENV_RE.search(path):
         return False
-    return not (reading and os.path.basename(path).lower() in DOTENV_PLACEHOLDERS)
+    return not (PLACEHOLDER_SURFACE in excused and DOTENV_PLACEHOLDERS.matches_hop(path))
 
 
-def is_zero_access(path: str, *, reading: bool = False) -> bool:
-    """Return True if one spelling of a path matches a strong zero-access signal."""
+def _extension_refuses(path: str, excused: frozenset[str]) -> bool:
+    """Apply the extension rule; a declared trust store escapes it where its surface is excused."""
+    if not EXTENSION_RE.search(path):
+        return False
+    return not (TRUST_STORE_SURFACE in excused and TRUST_STORES.matches_hop(expand(path)))
+
+
+def is_zero_access(path: str, *, excused: frozenset[str] = frozenset()) -> bool:
+    """Return True if one spelling of a path matches a strong zero-access signal.
+
+    `excused` holds the exception surfaces whose condition holds for this access.
+    """
     return bool(
-        EXTENSION_RE.search(path)
-        or _dotenv_refuses(path, reading)
+        _extension_refuses(path, excused)
+        or _dotenv_refuses(path, excused)
         or ENVRC_RE.search(path)
         or ZERO_ACCESS_FILES_RE.search(path)
         or SSH_KEY_RE.search(path)
@@ -225,16 +248,15 @@ def should_block(path: str, cwd: str | None = None, *, reading: bool = False) ->
     """Return whether any spelling of `path` reaches a zero-access location.
 
     Apply heuristics and exemptions to the same spelling. A caller that does
-    not state `reading` gets the write verdict.
+    not state `reading` gets the write verdict; a read is judged as a read by a
+    utility that only reads.
     """
     if POLICY and POLICY.verdict(path, "read", cwd=cwd) == "block":
         return True
-    if not os.path.isabs(path) and not path.startswith("~"):
-        if cwd is None:
-            return is_zero_access(path, reading=reading) or is_named_for_secrets(path)
-        path = os.path.join(cwd, path)
+    candidates = _candidates(path, cwd)
+    excused = _excused_for_read(True, candidates) if reading else frozenset()
     return any(
-        is_zero_access(candidate, reading=reading) or is_named_for_secrets(candidate) for candidate in spellings(path)
+        is_zero_access(candidate, excused=excused) or is_named_for_secrets(candidate) for candidate in candidates
     )
 
 
@@ -512,8 +534,11 @@ def _bash_refusal(command: str, cwd: str | None) -> tuple[str, bool] | None:
                     return path, False
                 forms = spellings(resolved)
                 named = _may_name_a_file(word, segment, reads) and any(is_named_for_secrets(form) for form in forms)
-                if any(is_zero_access(form, reading=only_reads) for form in forms):
-                    if named or any(is_zero_access(form, reading=True) for form in forms):
+                excused = _excused_for_read(only_reads, forms)
+                if any(is_zero_access(form, excused=excused) for form in forms):
+                    # Only the placeholder surface depends on the command's form, so only it can be the cause.
+                    as_read = _excused_for_read(True, forms)
+                    if named or any(is_zero_access(form, excused=as_read) for form in forms):
                         return path, False
                     form_only = form_only or (path, True)
                 elif named:

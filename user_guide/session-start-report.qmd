@@ -20,6 +20,7 @@ Sentinel's maintainers checked these agent versions:
 | Copilot CLI 1.0.117 | Ordinary warnings are hidden from you and the agent. An error exit shows its text on screen and as `session.warning` in the session log. |
 | GitHub Copilot in VS Code 1.145.2 | Hook output is in the **GitHub Copilot Chat Hooks** output channel, not directly in chat. Sentinel also gives the report to the model and asks it to relay the warnings. |
 | Pi | The extension displays a report's `systemMessage`. With no user interface, its reports go to standard error. |
+| Google Antigravity CLI 1.5.28 | The report appears as an error message when the session starts. Sentinel also gives the report to the model and asks it to relay the warnings. A session started with `--print` does not print the report. |
 
 If an agent shows only part of the report, read the full text in the agent's hook log.
 Because Copilot CLI hides warnings, use another supported agent with Sentinel installed on the same computer to see them: Sentinel checks the settings of every supported agent it finds, so a session there reports Copilot CLI's settings too.
@@ -65,6 +66,8 @@ Change or remove the setting in the file the finding names, as the table shows, 
 | GitHub Copilot in VS Code | `chat.plugins.enabledPlugins` sets Sentinel to `false`           | enable Sentinel in the Agent Customizations editor       |
 | Claude Code, Copilot CLI, or GitHub Copilot in VS Code | `allowManagedHooksOnly` is `true` in a managed settings file | ask your administrator to remove it, or to force-enable Sentinel in managed `enabledPlugins` |
 | Pi                        | the `packages` entry for Sentinel leaves its extension unloaded | run `pi config` and enable the extension                 |
+| Google Antigravity        | `plugins` sets Sentinel's `enabled` to `false` in `~/.gemini/config/config.json` | run `agy plugin enable sentinel`        |
+| Google Antigravity        | an `exclude` list in `~/.gemini/config/plugins.json` or in a project's `.agents/plugins.json` names Sentinel | remove that entry from the list |
 
 A managed settings file holds settings that your organization controls, so only your administrator can change it.
 

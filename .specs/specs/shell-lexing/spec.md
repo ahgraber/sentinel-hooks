@@ -50,6 +50,7 @@ If a glob character, such as `*` or `?`, is inside quotes or follows a backslash
 Bash reads that character as itself, but the hook would read it as a pattern.
 Quotes around other parts of the word do not stop the expansion.
 
+A reference to a variable whose value the command text settles is resolved, as `AVariableTheCommandSetsIsResolved` states.
 Every other substitution, and brace expansion, are unresolvable.
 Such a substitution names a value the hook's environment does not hold; a brace expansion states its words in text the hook would have to build for itself.
 Unresolvable is not a verdict: each hook decides what an unresolvable word means for the command.
@@ -84,7 +85,7 @@ Otherwise, the syntax that stops the hook from judging a word would also hide th
 
 #### Scenario: ASubstitutionIsUnresolvable
 
-- **GIVEN** a word carrying a parameter or command substitution other than a leading `$HOME`
+- **GIVEN** a word carrying a command substitution, or a parameter substitution other than a leading `$HOME` and a reference whose value the command text settles
 - **WHEN** a path hook judges the command
 - **THEN** the hook treats the word as unresolvable
 
@@ -129,6 +130,128 @@ Otherwise, the syntax that stops the hook from judging a word would also hide th
 - **GIVEN** any command whose words are all resolvable
 - **WHEN** bash runs it with every program replaced by a recorder
 - **THEN** every word a program receives is one a path hook judged for that program
+
+### Requirement: AVariableTheCommandSetsIsResolved
+
+For any command, a word that holds `$NAME` or `${NAME}` SHALL be resolved, with the value in place of the reference, where the command text settles the value of every such reference in the word, and SHALL be unresolvable where it does not.
+
+The command text settles the value of `NAME` at a use only where all of these hold:
+
+- The command assigns `NAME` once, in a plain assignment: `NAME=value` in a command that runs no program, whose value is literal text after quote removal and tilde expansion.
+- Bash always runs that assignment, and runs it before the use.
+  An assignment inside a loop, a conditional, a group, a subshell, or a function, in a pipeline, in the background, or after `&&` or `||` may not run, or may run in another shell.
+- Nothing in the command sets or changes a variable in a way the words do not show.
+  `eval`, `source`, and a function definition run text the reading does not follow.
+  `export`, `declare`, `typeset`, `local`, `readonly`, `unset`, `read`, `mapfile`, `readarray`, `getopts`, `let`, `printf -v`, an arithmetic expression, a loop header, and an expansion that assigns, such as `${NAME:=value}`, each set or change a variable by other rules.
+- The command assigns none of bash's own variables, the ones bash itself acts on, such as `IFS`, which changes how bash splits every value.
+- The value is not empty, and, where the reference is outside double quotes, the value holds no white space and no pattern character.
+  Bash drops, splits, or expands such a value, so the program does not receive it as written.
+
+The use SHALL be an operand or a redirection target.
+A reference in command position, in the value of an assignment, or in a here-document body is unresolvable, as is every other form of parameter expansion.
+
+The rule is strict in one direction.
+It may leave a variable unresolved that bash would expand to a known value, and such a word is judged as every unresolvable word is.
+It SHALL NOT resolve a reference to a value other than the one bash substitutes.
+
+A variable the command does not set names a value only the shell holds.
+A command that states the value states what the program receives, so the hook judges that.
+
+#### Scenario: AnAssignedVariableIsResolved
+
+- **GIVEN** `SK=/a/b; cat $SK/c.md`, on one line or with a newline in place of the `;`
+- **WHEN** a path hook judges the command
+- **THEN** the hook judges the operand `/a/b/c.md`
+
+#### Scenario: ABracedReferenceBesideText
+
+- **GIVEN** `A=/a/.cl; touch ${A}aude/settings.json`
+- **WHEN** a path hook judges the command
+- **THEN** the hook judges the operand `/a/.claude/settings.json`
+
+#### Scenario: TwoVariablesInOneWord
+
+- **GIVEN** `D=/a; N=.claude; rm -rf "$D/$N"`
+- **WHEN** a path hook judges the command
+- **THEN** the hook judges the operand `/a/.claude`
+
+#### Scenario: ARedirectionTargetIsResolved
+
+- **GIVEN** `D=/a/b; echo x > $D/out`
+- **WHEN** a path hook judges the command
+- **THEN** the hook judges the redirection target `/a/b/out`
+
+#### Scenario: AVariableTheCommandDoesNotSet
+
+- **GIVEN** `cat $SK/c.md`, with no assignment of `SK` in the command
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: ANameSetTwice
+
+- **GIVEN** `SK=/a; SK=/b; cat $SK/c.md`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AnAssignmentBashMayNotRun
+
+- **GIVEN** an assignment after `&&` or `||`, inside a loop, a conditional, a group, a subshell, or a function, in a pipeline, or in the background, and a later word that holds a reference to its name
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AUseBeforeTheAssignment
+
+- **GIVEN** `cat $SK/c.md; SK=/a`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AnAssignmentBeforeAProgram
+
+- **GIVEN** `SK=/a cat $SK/c.md`, where bash expands the operand before it makes the assignment
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AVariableSetOutOfSight
+
+- **GIVEN** a command that holds a plain assignment of `SK`, a later reference to it, and any of `eval`, `source`, a function definition, `export`, `declare`, `unset`, `read`, or `${SK:=/b}`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word that holds the reference as unresolvable
+
+#### Scenario: AnAssignmentToOneOfBashsOwnVariables
+
+- **GIVEN** `IFS=/; SK=/a/b; cat $SK`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AValueBashSplitsOrExpands
+
+- **GIVEN** `SK='/a b'; cat $SK` or `SK='/a/*'; cat $SK`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: AQuotedReferenceKeepsItsValueWhole
+
+- **GIVEN** `SK='/a b'; cat "$SK/c.md"`
+- **WHEN** a path hook judges the command
+- **THEN** the hook judges the operand `/a b/c.md`
+
+#### Scenario: AVariableInCommandPosition
+
+- **GIVEN** `c=cat; $c /a/b`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word `$c` as unresolvable
+
+#### Scenario: AnotherFormOfExpansion
+
+- **GIVEN** `SK=/a/b; cat ${SK%/*}/c.md`
+- **WHEN** a path hook judges the command
+- **THEN** the hook treats the word as unresolvable
+
+#### Scenario: BashPassesTheResolvedWord
+
+- **GIVEN** any command in which a word that holds a reference is resolved
+- **WHEN** bash runs it with every program replaced by a recorder
+- **THEN** the program receives the word the hook judged
 
 ### Requirement: EveryWordHasAKind
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 import re
+from typing import Literal
 
 from hook_response import Instruction
 import shell_words
@@ -146,8 +147,11 @@ def accepted_forms() -> str:
         + " Existing scripts can run directly or as file arguments to: "
         + ", ".join(sorted(INTERPRETERS))
         + ". A redirection's target is judged by direction: an input as a read, an output as a write. "
-        "The classifier rejects environment assignments, "
-        "inline code, variables, command substitutions, and brace expansions. "
+        "A variable is read as its value where the command sets it once, in an assignment of literal text "
+        "that is a command of its own, before the use. "
+        "The classifier rejects an assignment before a program, an assignment to one of bash's own variables, "
+        "to a name this session exports, or to a name programs read as a setting, inline code, any other variable, command substitutions, "
+        "and brace expansions. "
         "Globs such as `*.md` are checked against their current matches. "
         "Name paths absolutely, especially after a directory change."
     )
@@ -900,6 +904,41 @@ _OPERAND_EXTRACTORS = {
 DESTRUCTIVE = frozenset(_OPERAND_EXTRACTORS)
 
 
+# How far a plain assignment reaches: the name stays in the shell that assigns it, bash
+# itself acts on the name, the name is exported and every later program receives the value,
+# or the name is one programs read as a setting, which a shell may export out of the hook's sight.
+Reach = Literal["shell", "bash", "exported", "setting"]
+
+# Names programs read as settings. An agent's shell exports names its hooks do not hold, the
+# proxy and Git names among them. The dynamic loader's names, and the names an interpreter
+# reads when it starts, make a program run code the command text does not show.
+_SETTING_NAMES = frozenset({"PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS", "NODE_OPTIONS", "RUBYOPT", "RUBYLIB"})
+_SETTING_PREFIXES = ("LD_", "DYLD_", "GIT_", "PYTHON")
+_SETTING_SUFFIXES = ("_PROXY", "_proxy")
+
+
+def assignment_reach(words: list[Word]) -> tuple[tuple[str, Reach], ...]:
+    """Return each name a segment of plain assignments sets, with how far the assignment reaches.
+
+    Empty unless every word is `NAME=value` with a value the lexer resolved:
+    a segment that runs a program, redirects, appends with `+=`, or assigns
+    an array element is not one. A name the hook's own environment holds is
+    exported, since the hook starts from the environment the agent's shell does.
+    """
+    reaches: list[tuple[str, Reach]] = []
+    for word in words:
+        name = word.value.partition("=")[0]
+        if word.kind != "assignment" or not _NAME.match(name):
+            return ()
+        if shell_words.is_bash_variable(name):
+            reaches.append((name, "bash"))
+        elif name in _SETTING_NAMES or name.startswith(_SETTING_PREFIXES) or name.endswith(_SETTING_SUFFIXES):
+            reaches.append((name, "setting"))
+        else:
+            reaches.append((name, "exported" if name in os.environ else "shell"))
+    return tuple(reaches)
+
+
 @dataclass(frozen=True)
 class SegmentReading:
     """One pipeline segment, with what its words say it does."""
@@ -913,6 +952,13 @@ class SegmentReading:
     destroyed: tuple[str, ...]
     # False after a `cd` the words do not resolve.
     anchored: bool = True
+    # Each name the segment assigns and its reach, where the segment holds only plain assignments.
+    assigned: tuple[tuple[str, Reach], ...] = ()
+
+    @property
+    def stays_in_the_shell(self) -> bool:
+        """Whether the segment only assigns names that no program receives and bash does not act on."""
+        return bool(self.assigned) and all(reach == "shell" for _, reach in self.assigned)
 
 
 @dataclass(frozen=True)
@@ -945,8 +991,19 @@ class Reading:
             return "program text to an interpreter, eval, or trap"
         if self.has_builder:
             return "a command builder or a shell reading standard input"
-        kinds = {word.kind for segment in self.segments for word in segment.words}
-        if "assignment" in kinds:
+        for segment in self.segments:
+            for name, reach in segment.assigned:
+                if reach == "bash":
+                    return (
+                        f"an assignment to `{name}`, one of bash's own variables, which changes how bash runs the rest"
+                    )
+                if reach == "exported":
+                    return f"an assignment to `{name}`, which this session exports, so every later program receives it"
+                if reach == "setting":
+                    return f"an assignment to `{name}`, a name programs read as a setting, which a later program may receive"
+        if any(
+            word.kind == "assignment" for segment in self.segments if not segment.assigned for word in segment.words
+        ):
             return "an environment assignment"
         unresolved = [word.value for segment in self.segments for word in segment.words if word.kind == "unresolvable"]
         if unresolved and not any(char in value for value in unresolved for char in "$`{*?["):
@@ -1011,6 +1068,7 @@ def read(command: str, cwd: str | None = None) -> Reading:
                 run_targets=tuple(run_targets(words)),
                 destroyed=tuple(dict.fromkeys(destroyed)),
                 anchored=words.directories is not None,
+                assigned=assignment_reach(words),
             )
         )
     return Reading(command, tuple(segments), _piped_programs(segments), None)

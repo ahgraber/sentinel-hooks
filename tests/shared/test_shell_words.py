@@ -1,9 +1,12 @@
 """Shell words retain their role, quoting, and unresolved path evidence."""
 
 import importlib
+import os
+import subprocess
 
 from hermetic import build_home
 import pytest
+from shellprobe import installed_bashes
 
 
 @pytest.fixture
@@ -1127,10 +1130,14 @@ def test_both_streams_redirect_within_the_segment(lexer, shell_world, operator):
     ]
 
 
-def test_a_directory_change_with_both_streams_redirected_carries_its_directory(lexer, shell_world):
+@pytest.mark.parametrize(
+    "change",
+    ["cd sub &>/dev/null", ">/dev/null cd sub", "2>/dev/null >/dev/null cd sub", "command >/dev/null cd sub"],
+)
+def test_a_redirected_directory_change_carries_its_directory(lexer, shell_world, change):
     _, repository = shell_world
 
-    segments = lexer.lex("cd sub &>/dev/null && cat a", str(repository))
+    segments = lexer.lex(f"{change} && cat a", str(repository))
 
     assert [segment.directories for segment in segments] == [("",), ("sub",)]
 
@@ -1273,3 +1280,303 @@ def test_text_paths_join_a_relative_spelling_to_each_directory_the_text_may_be_i
 @pytest.mark.parametrize("change", ["cd -- /x", "cd -P /x", "cd -Pe -- /x", "pushd -n /x"])
 def test_unlexable_text_paths_take_the_target_after_the_options(lexer, change):
     assert "/x/a/b" in lexer.unlexable_text_paths(f"{change} && cat 'a/b", "/w")
+
+
+def _read(lexer, command, cwd="/tmp"):
+    """Return each segment's words with their kinds."""
+    return [[(word.value, word.kind) for word in segment] for segment in lexer.lex(command, cwd)]
+
+
+@pytest.mark.parametrize("separator", ["; ", "\n", " && "])
+def test_an_assigned_variable_is_resolved(lexer, separator):
+    assert _read(lexer, f"SK=/a/b{separator}cat $SK/c.md") == [
+        [("SK=/a/b", "assignment")],
+        [("cat", "command"), ("/a/b/c.md", "path candidate")],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "operands"),
+    [
+        ("A=/a/.cl; touch ${A}aude/settings.json", ["/a/.claude/settings.json"]),
+        ('D=/a; N=.claude; rm "$D/$N"', ["/a/.claude"]),
+        ("D=/a; N=.claude; rm $D/$N", ["/a/.claude"]),
+        ('SK=/a; cat "${SK}"/x', ["/a/x"]),
+        ("SK=/a; cat x$SK", ["x/a"]),
+        ("SK=-n; cat $SK", ["-n"]),
+        ("SK='~/x'; cat $SK", ["~/x"]),
+        ("SK=/a; cat $SK $SK/b", ["/a", "/a/b"]),
+        ("SK=/a; head -n 1 $SK/b", ["-n", "1", "/a/b"]),
+        ("K=~/k; cat $K", [os.path.expanduser("~/k")]),
+        ("SK=/a; for f in $SK/x $SK/y; do :; done", ["/a/x", "/a/y"]),
+        ("SK=/a; cat '$SK'", ["$SK"]),
+        ("SK='/a b'; cat \"$SK/c.md\"", ["/a b/c.md"]),
+        ("SK='/a/*'; cat \"$SK\"", ["/a/*"]),
+        ("SK=/a N=/b; cat $SK", ["/a"]),
+        # Bash joins a continued line before it reads a name.
+        ('T=/a; TS=/b; cat "$T\\\nS" $T\\\nS ${T}\\\nS', ["/b", "/b", "/aS"]),
+        ('HOMEX=/b; cat "$HOME\\\nX" $HOME\\\nX', ["/b", "/b"]),
+        # Bash expands a tilde only where nothing before the first `/` is quoted.
+        ('K=~"/k"; cat $K', ["~/k"]),
+        ("K=~\\/k; cat $K", ["~/k"]),
+        ("K=x:~'/k'; cat $K", ["x:~/k"]),
+        ('K=~/"k"; cat $K', [os.path.expanduser("~/k")]),
+    ],
+)
+def test_a_reference_in_an_operand_takes_the_settled_value(lexer, command, operands):
+    use = next(segment for segment in _read(lexer, command) if segment[0][1] != "assignment")
+
+    assert [value for value, _ in use[1:]] == operands
+    assert all(kind != "unresolvable" for _, kind in use)
+
+
+def test_a_redirection_target_is_resolved(lexer):
+    assert _read(lexer, "D=/a/b; echo x > $D/out")[1] == [
+        ("echo", "command"),
+        ("x", "plain word"),
+        ("/a/b/out", "redirection target"),
+    ]
+
+
+def test_a_pattern_beside_a_reference_matches_under_the_value(lexer, tmp_path):
+    (tmp_path / "one.md").touch()
+    (tmp_path / "two.md").touch()
+
+    assert _read(lexer, f"SK={tmp_path}; cat $SK/*.md")[1][1:] == [
+        (f"{tmp_path}/one.md", "path candidate"),
+        (f"{tmp_path}/two.md", "path candidate"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("command", "text"),
+    [
+        # A pattern character in a quoted value is not a pattern.
+        ("SK='/a[1]'; cat \"$SK\"/*", "/a[1]/*"),
+        ("SK=/a; cat $SK/{b,c}", "/a/{b,c}"),
+    ],
+)
+def test_a_settled_value_beside_an_expansion_stays_in_the_unresolvable_word(lexer, command, text):
+    word = lexer.lex(command, "/tmp")[1][1]
+
+    assert (word.value, word.kind) == (text, "unresolvable")
+    assert text in word.paths
+
+
+UNSETTLED = {
+    "a variable the command does not set": "cat $SK/c.md",
+    "a name set twice": "SK=/a; SK=/b; cat $SK/c.md",
+    "a name appended to": "SK=/a; SK+=/b; cat $SK/c.md",
+    "a name also set as an array element": "SK=/a; SK[1]=/b; cat $SK/c.md",
+    "a name also set as an array": "SK=/a; SK=(/b); cat $SK/c.md",
+    "a subscript of another array": "SK=/a; X[SK=1]=x; cat $SK/c.md",
+    "a subscript in an array value": "SK=/a; X=([SK=1]=x); cat $SK/c.md",
+    "a subscript in a name an expansion reads": "SK=/a; R='X[SK=1]'; : ${!R}; cat $SK/c.md",
+    "a subscript test -v reads": "SK=/a; test -v 'X[SK=1]'; cat $SK/c.md",
+    "a subscript [ -v reads": "SK=/a; [ -v 'X[SK=1]' ]; cat $SK/c.md",
+    "compgen": "SK=/a; compgen -V SK -W x; cat $SK/c.md",
+    "a tilde after a quoted colon": "SK='x:~/k'; cat \"$SK\"",
+    "a tilde after an escaped colon": 'SK=x\\:~/k; cat "$SK"',
+    "a name a loop header sets": "SK=/a; for SK in /b; do :; done; cat $SK/c.md",
+    "an assignment after &&": "true && SK=/a; cat $SK/c.md",
+    "an assignment after ||": "false || SK=/a; cat $SK/c.md",
+    "an assignment before ||": "SK=/a || true; cat $SK/c.md",
+    "an assignment in a loop": "for i in 1; do SK=/a; done; cat $SK/c.md",
+    "an assignment in a conditional": "if true; then SK=/a; fi; cat $SK/c.md",
+    "an assignment in a group": "{ SK=/a; }; cat $SK/c.md",
+    "an assignment in a subshell": "(SK=/a); cat $SK/c.md",
+    "an assignment in a case": "case x in x) SK=/a;; esac; cat $SK/c.md",
+    "an assignment in a pipeline": "SK=/a | cat $SK/c.md",
+    "an assignment after a pipe": "true | SK=/a; cat $SK/c.md",
+    "an assignment in the background": "SK=/a & cat $SK/c.md",
+    "a negated assignment": "! SK=/a; cat $SK/c.md",
+    "a use before the assignment": "cat $SK/c.md; SK=/a",
+    "an assignment before a program": "SK=/a cat $SK/c.md",
+    "an assignment with a redirection": "SK=/a >/dev/null; cat $SK/c.md",
+    "an assignment beside one bash computes": "SK=/a N=$(pwd); cat $SK/c.md",
+    "a function definition": "SK=/a; f() { :; }; cat $SK/c.md",
+    "a function keyword": "SK=/a; function f { :; }; cat $SK/c.md",
+    "mapfile": "SK=/a; mapfile SK; cat $SK/c.md",
+    "readarray": "SK=/a; readarray SK; cat $SK/c.md",
+    "coproc": "SK=/a; coproc SK { :; }; cat $SK/c.md",
+    "printf -v": "SK=/a; printf -v SK x; cat $SK/c.md",
+    "printf -v through a variable": "SK=/a; V=-v; printf $V SK x; cat $SK/c.md",
+    "printf with a format from a variable": 'SK=/a; F=%n; printf "$F" SK; cat $SK/c.md',
+    "printf %n": "SK=/a; printf 'x%n' SK; cat $SK/c.md",
+    "printf %n with a width": "SK=/a; printf '%-5ln' SK; cat $SK/c.md",
+    "printf -v after a redirection": "SK=/a; >/dev/null printf -v SK x; cat $SK/c.md",
+    "read after a redirection": "SK=/a; </dev/null read SK; cat $SK/c.md",
+    "unset after two redirections": "SK=/a; 2>/dev/null >/dev/null unset SK; cat $SK/c.md",
+    "a builtin behind a wrapper": "SK=/a; builtin read SK; cat $SK/c.md",
+    "a redirection between a wrapper and its builtin": "SK=/a; command >/dev/null printf -v SK x; cat $SK/c.md",
+    "a redirection to a relative file before a builtin": "cd /tmp; SK=/a; >out read SK; cat $SK/c.md",
+    "a setter after the use": "SK=/a; cat $SK/c.md; read SK",
+    "a program named by an expansion": "SK=/a; $(echo read) SK; cat $SK/c.md",
+    "a program named by a variable": "SK=/a; c=read; $c SK; cat $SK/c.md",
+    "an arithmetic command": "SK=/a; ((SK=1)); cat $SK/c.md",
+    "an arithmetic expansion": "SK=/a; : $((SK=1)); cat $SK/c.md",
+    "a conditional expression": "SK=/a; [[ SK=1 -eq 1 ]]; cat $SK/c.md",
+    "an expansion that assigns": "SK=/a; : ${SK:=/b}; cat $SK/c.md",
+    "an expansion that assigns another name": "SK=/a; : ${X=1}; cat $SK/c.md",
+    "a subscript in an expansion": "SK=/a; : ${X[SK=1]}; cat $SK/c.md",
+    "a substring offset": "SK=/a; : ${X:SK=1}; cat $SK/c.md",
+    "a descriptor stored in a variable": "SK=/a; exec {SK}>/dev/null; cat $SK/c.md",
+    "an assignment to IFS": "IFS=/; SK=/a/b; cat $SK",
+    "an assignment to PATH": "SK=/a; PATH=/x; cat $SK/c.md",
+    "an assignment to a name bash adds": "SK=/a; BASH_NEW=1; cat $SK/c.md",
+    "a loop over IFS": "SK=/a; for IFS in /; do :; done; cat $SK/c.md",
+    "an empty value": "SK=; cat $SK/c.md",
+    "a value bash splits": "SK='/a b'; cat $SK",
+    "a value bash globs": "SK='/a/*'; cat $SK",
+    "a value with a backslash": "SK='/a\\b'; cat $SK",
+    "an unquoted pattern as the value": "SK=/a/*; cat $SK",
+    "a value built from an expansion": "A=/a; SK=$A/x; cat $SK",
+    "a value built from a substitution": "SK=$(pwd); cat $SK/c.md",
+    "another form of expansion": "SK=/a/b; cat ${SK%/*}/c.md",
+    "a default expansion": "SK=/a/b; cat ${SK:-/x}/c.md",
+    "an indirect expansion": "SK=/a/b; cat ${!SK}",
+    "a length expansion": "SK=/a/b; cat ${#SK}",
+    "a reference beside a substitution": "SK=/a; cat $SK/$(date)",
+    "a reference beside a positional parameter": "SK=/a; cat $SK/$1",
+    "a here-document body": "SK=/a; cat <<EOF\n$SK\nEOF",
+}
+
+
+@pytest.mark.parametrize("command", UNSETTLED.values(), ids=UNSETTLED.keys())
+def test_a_reference_the_command_does_not_settle_is_unresolvable(lexer, command):
+    use = next(segment for segment in lexer.lex(command, "/tmp") if any(word.value == "cat" for word in segment))
+
+    assert any(word.kind == "unresolvable" for word in use)
+
+
+def test_a_variable_in_command_position_is_unresolvable(lexer):
+    assert _read(lexer, "c=cat; $c /a/b")[1] == [("$c", "unresolvable"), ("/a/b", "path candidate")]
+
+
+def test_a_reference_in_an_assignment_value_is_unresolvable(lexer):
+    assert _read(lexer, "A=/a; B=$A/x; cat $A")[1:] == [
+        [("B=$A/x", "unresolvable")],
+        [("cat", "command"), ("/a", "path candidate")],
+    ]
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "cp x .",
+        "cp x read",
+        "cp x export",
+        "cp x eval",
+        "command -v read",
+        ">/dev/null command -v read",
+        "command >/dev/null -v read",
+        "test -f x",
+        "printf '%s\\n' x",
+        "printf '100%%n' x",
+    ],
+)
+def test_a_command_that_sets_no_variable_stops_no_resolution(lexer, between):
+    assert _read(lexer, f"SK=/a; {between}; cat $SK/x")[2][1] == ("/a/x", "path candidate")
+
+
+def test_a_command_with_no_reference_has_one_reading(lexer):
+    assert _read(lexer, "SK=/a; cat /b") == [[("SK=/a", "assignment")], [("cat", "command"), ("/b", "path candidate")]]
+
+
+@pytest.mark.parametrize(
+    ("names", "own"),
+    [
+        (["PATH", "IFS", "GLOBIGNORE", "EXECIGNORE", "CDPATH", "POSIXLY_CORRECT", "HOME"], True),
+        # The families bash adds names to from release to release.
+        (["BASH_NEW", "COMP_NEW", "READLINE_NEW", "LC_NEW", "HISTNEW"], True),
+        (["SK", "GREP_OPTIONS", "path", "MY_PATH"], False),
+    ],
+)
+def test_bash_acts_on_its_own_variables_and_no_others(lexer, names, own):
+    assert [lexer.is_bash_variable(name) for name in names] == [own] * len(names)
+
+
+@pytest.mark.parametrize("bash", [path for path, _ in installed_bashes()])
+def test_every_variable_an_installed_bash_sets_is_listed(lexer, bash):
+    """Bash started with an empty environment holds only the variables it sets itself."""
+    listed = subprocess.run(
+        [bash, "--noprofile", "--norc", "-c", "compgen -v"],
+        env={},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.split()
+
+    assert listed
+    assert [name for name in listed if not lexer.is_bash_variable(name)] == []
+
+
+# Builtins that set no variable a command can name. `printf`, `test`, and `[` set one
+# only with the operands that the unsettled table lists.
+SETS_NO_VARIABLE = frozenset(
+    [
+        ":",
+        "[",
+        "alias",
+        "bg",
+        "bind",
+        "break",
+        "builtin",
+        "caller",
+        "cd",
+        "command",
+        "complete",
+        "compopt",
+        "continue",
+        "dirs",
+        "disown",
+        "echo",
+        "exec",
+        "exit",
+        "false",
+        "fc",
+        "fg",
+        "hash",
+        "help",
+        "history",
+        "jobs",
+        "kill",
+        "logout",
+        "popd",
+        "printf",
+        "pushd",
+        "pwd",
+        "return",
+        "shift",
+        "suspend",
+        "test",
+        "times",
+        "true",
+        "type",
+        "ulimit",
+        "umask",
+        "unalias",
+    ]
+)
+
+
+@pytest.mark.parametrize("bash", [path for path, _ in installed_bashes()])
+def test_every_other_builtin_of_an_installed_bash_stops_resolution(lexer, bash):
+    """A builtin that a later bash adds fails here until it is listed as setting a variable or as setting none."""
+    builtins = subprocess.run(
+        [bash, "--noprofile", "--norc", "-c", "compgen -b"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.split()
+
+    assert builtins
+    assert [
+        name
+        for name in builtins
+        if name not in SETS_NO_VARIABLE and _read(lexer, f"SK=/a; {name} x; cat $SK/c.md")[-1][1][1] != "unresolvable"
+    ] == []

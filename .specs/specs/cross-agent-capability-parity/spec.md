@@ -134,7 +134,8 @@ An unmapped name is therefore indistinguishable at the hook from a tool that was
 Invoking the shared implementation satisfies a capability only where the payload reaches that implementation in a form it recognizes, so the mapping is part of the capability rather than a detail of the adapter.
 
 The passthrough list is what lets the refusal hold without refusing every read, search, and MCP call a harness makes.
-It records that a person decided no hook checks the tool, which an unmapped name does not.
+It records that a person decided no hook judges the tool by its name, which an unmapped name does not.
+An adapter SHALL still run the shared hooks on a passthrough tool, under the harness's own name for it, so the checks that read every tool call, such as `secret-access-blocking` `UniversalSecretScan`, judge it as they do on a harness that sends its tool names to the hooks directly.
 A tool refused on purpose SHALL be declared refused with its reason, so conformance reports only a tool in no table.
 A spelling SHALL sit in at most one of the mapped, passthrough, and refused tables, so no reader decides between them.
 
@@ -143,9 +144,15 @@ A pattern admits every later tool its name matches, including one that writes, s
 
 #### Scenario: DeclaredPassthroughToolProceeds
 
-- **GIVEN** a tool the declaration lists as passthrough for the harness, by name or by pattern
+- **GIVEN** a tool the declaration lists as passthrough for the harness, by name or by pattern, whose arguments no check that reads every tool call objects to
 - **WHEN** the adapter normalizes the payload
-- **THEN** the call proceeds, and no hook gates it
+- **THEN** the call proceeds, and no hook gates it by its name
+
+#### Scenario: PassthroughToolIsScanned
+
+- **GIVEN** a tool the declaration lists as passthrough for the harness, whose arguments hold a secret
+- **WHEN** the adapter runs the shared hooks on it
+- **THEN** the call gets the decision `UniversalSecretScan` gives it, as on a harness that sends its tool names to the hooks directly
 
 #### Scenario: SpellingMappedAndPassthrough
 

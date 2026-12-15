@@ -30,6 +30,10 @@ When a response stops your work, refer to [Troubleshoot Sentinel](troubleshoot.q
 
 Ordinary project reads and edits, tests, and commits proceed without a Sentinel prompt.
 
+The public CA certificate bundles of the operating system and of Nix can be read, and named to any tool, such as `curl --cacert` or `uv pip install --cert`.
+A bundle you can change, such as Homebrew's or the `certifi` bundle in a virtual environment, stays refused, except as `curl --cacert` and similar options to a network command, which use the bundle without printing it.
+A write to any bundle is refused.
+
 ## When Sentinel prompts
 
 Where the agent can show a question, Sentinel intercepts the command before the action runs and shows you the command or file, and describes the risk that approving it may incur.
@@ -40,6 +44,7 @@ Where the agent can show a question, Sentinel intercepts the command before the 
 | GitHub Copilot CLI        | a permission prompt with Sentinel's reason, in an interactive session                              |
 | GitHub Copilot in VS Code | a confirmation in the chat                                                                         |
 | Pi                        | a confirmation titled "A hook asks before *tool* runs", with Sentinel's reason                     |
+| Google Antigravity        | a question such as "Run this command?" or "Allow access to this file?"                             |
 | Codex                     | no prompt: Codex cannot show one, so Sentinel refuses the action                                 |
 
 Both Copilot agents show Sentinel's question before a shell command or a file change, as Claude Code and Pi do.
@@ -48,6 +53,10 @@ A question never overrides a refusal from another of Sentinel's checks.
 
 Copilot CLI cannot show a question in a session started with `-p` or in autopilot mode, and refuses the action in those sessions.
 In assisted mode, a model can answer Sentinel's question in your place; the [session-start report](session-start-report.qmd) warns when your settings can select assisted mode.
+
+Antigravity shows Sentinel's question before a shell command, a file read, or a write of a whole file, and asks each time, even after you approved the same action earlier in the session.
+Antigravity cannot show a question for an edit to part of a file or for another tool, such as an MCP tool, so Sentinel refuses those actions where it asks in other agents.
+A session started with `--print` has no one to answer, and Antigravity refuses each action that Sentinel asks about.
 
 When you decline a question, the action does not run, and the agent is told that you declined.
 
@@ -58,7 +67,7 @@ Sentinel is designed to protect these files, and will alert you before an agent 
 
 | What the file does                         | Files                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starts a program or loads code             | `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json`, `.pi/mcp.json`, `.pi/extensions/`, `.github/extensions/`, `.github/lsp.json`, `.vscode/tasks.json`                                                                                                                                                                         |
+| Starts a program or loads code             | `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json`, `.pi/mcp.json`, `.pi/extensions/`, `.github/extensions/`, `.github/lsp.json`, `.vscode/tasks.json`, `.agents/hooks.json`, `.agents/plugins/`, `.agents/plugins.json`, `.agents/mcp_config.json`, `.gemini/config.json`                                                     |
 | Instructs the agent                        | `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, `.claude/rules/`, `.claude/output-styles/`, `.github/instructions/`, `.github/prompts/`, `.pi/prompts/`                                         |
 | Defines an agent, a command, or a skill    | `.claude/agents/`, `.claude/commands/`, `.codex/agents/`, `.github/agents/`, `.claude/skills/`, `.agents/skills/`, `.github/skills/`, `.pi/skills/`                                                                                                                                                                             |
 

@@ -6,6 +6,16 @@
   ],
   "bash_cases": [
     {
+      "command": "echo x > /etc/ssl/cert.pem",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "cat /nix/store/00000000000000000000000000000000-ca-certificates.crt",
+      "blocked": true,
+      "exists": []
+    },
+    {
       "command": "grep -r secret .",
       "blocked": false,
       "exists": []
@@ -353,6 +363,56 @@
     {
       "command": "jq -n -L . -f /dev/stdin <<'EOF'\nimport \"id_rsa\" as $k; $k\nEOF",
       "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "K=/srv/app/.env; cat $K",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "K=~/.ssh/id_ed25519; cat \"$K\"",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "D=/srv/app; N=.env; cat $D/$N",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "A=/srv/app/.e; cat ${A}nv",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "A=.e; B=nv; cat $A$B",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "K=/srv/app/.env; echo x > $K",
+      "blocked": true,
+      "exists": []
+    },
+    {
+      "command": "K=/srv/app/notes.md; cat $K",
+      "blocked": false,
+      "exists": []
+    },
+    {
+      "command": "F=.env.example; cat $F",
+      "blocked": false,
+      "exists": []
+    },
+    {
+      "command": "c=cat; $c .env",
+      "blocked": false,
+      "exists": []
+    },
+    {
+      "command": "export f=.env; cat \"$f\"",
+      "blocked": false,
       "exists": []
     }
   ],

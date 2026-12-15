@@ -21,8 +21,9 @@ The declarations are:
 These files hold public certificates only.
 `sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration` excuses a read of a declared path and nothing else.
 
-A wildcard declaration SHALL lie under `/nix/`, or SHALL end in `/certifi/cacert.pem`.
-Nothing under `/nix` holds a user's own key, and a `certifi` bundle is installed by a package manager.
+A wildcard declaration SHALL lie under `/nix/` or under `~/.local/state/nix/profiles/`, or SHALL end in `/certifi/cacert.pem`.
+Nothing under `/nix` holds a user's own key, Nix names the profiles under `~/.local/state/nix/profiles/` itself (`profile`, `profile-12-link`), and a `certifi` bundle is installed by a package manager.
+A user can change a file in a user profile, so a read of it proceeds only through the link chain Nix makes into `/nix/store`.
 A wildcard elsewhere would cover files that a user names: `/opt/homebrew/etc/*/cert.pem` would also cover a server's own `cert.pem`, which can hold its private key.
 
 No trust-store declaration SHALL name a directory.
@@ -45,7 +46,7 @@ For each declared bundle present on a machine, every spelling of it SHALL match 
 
 #### Scenario: AWildcardOutsideTheNixStoreOrCertifiIsInvalid
 
-- **GIVEN** a trust-store exception whose pattern holds a wildcard, lies outside `/nix/`, and does not end in `/certifi/cacert.pem`
+- **GIVEN** a trust-store exception whose pattern holds a wildcard, lies outside `/nix/` and `~/.local/state/nix/profiles/`, and does not end in `/certifi/cacert.pem`
 - **WHEN** the manifest is validated
 - **THEN** validation fails
 

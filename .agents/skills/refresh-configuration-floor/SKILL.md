@@ -54,7 +54,7 @@ Prefer a probe; use documentation alone only when no probe can run.
 ## Workflow
 
 01. Read `plugins/sentinel/hooks/configuration-floor.toml`, including the field notes at its top.
-02. Read each installed harness's version: `claude --version`, `codex --version`, `copilot --version`, `code --version`, `pi --version`.
+02. Read each installed harness's version: `claude --version`, `codex --version`, `copilot --version`, `code --version`, `pi --version`, `agy --version`.
     Compare each with the `version` the file records.
 03. For each harness whose build changed, read its settings reference and changelog for the two effects above.
     Check each recorded value still exists under the same name, and check each recorded default.

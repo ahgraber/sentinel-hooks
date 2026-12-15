@@ -18,6 +18,8 @@ from shell_strategies import (
     run_once_commands,
     substitution_commands,
     unread_commands,
+    unsettled_reference_commands,
+    variable_commands,
 )
 from shell_words import lex
 from shellprobe import ShellProbe
@@ -138,6 +140,57 @@ def test_bash_runs_only_the_words_the_lexer_handed(probe, command):
         expected,
         observed,
     )
+
+
+@given(command=variable_commands())
+@settings(
+    max_examples=250,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@example(command="SK=/a/b; cat $SK/c.md")
+@example(command='D=/a; N=.claude; rm "$D/$N" $D/$N')
+@example(command="SK='/a b'; cat \"$SK\"/* $SK")
+@example(command="SK=-n; cat $SK; N=x; head ${N}aude/settings.json")
+@example(command="SK=~/x; cat $SK; N='~/x'; head $N")
+@example(command="SK=/a; N=/b; N=/c; cat $SK/x $N $SK/y")
+def test_bash_passes_the_word_the_lexer_resolved(probe, command):
+    """A program receives each word the lexer resolved, in order, wherever a variable supplied one.
+
+    Where every word is resolved, it receives those words and no other.
+    """
+    segments = lex(command, str(probe.work))
+    assert segments is not None, command
+    resolved = {
+        segment[0].value: _handed([word for word in segment if word.kind != "unresolvable"])
+        for segment in segments
+        if segment[0].kind == "command"
+    }
+    whole = {segment[0].value for segment in segments if all(word.kind != "unresolvable" for word in segment)}
+
+    observed = probe.run(command)
+
+    for invocation in observed:
+        if invocation.program in resolved:
+            passed = iter(invocation.words)
+            assert all(word in passed for word in resolved[invocation.program]), (command, resolved, observed)
+        if invocation.program in whole:
+            assert invocation.words == resolved[invocation.program], (command, resolved, observed)
+
+
+@pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        ("SK=/a/b; cat $SK/c.md", ("cat", "/a/b/c.md")),
+        ('SK=/a/b && cat ${SK}x "$SK"', ("cat", "/a/bx", "/a/b")),
+        ("D=/a; N='b c'; cat \"$D/$N\"", ("cat", "/a/b c")),
+    ],
+)
+def test_a_settled_reference_reaches_the_program_as_its_value(probe, command, words):
+    [segment] = [segment for segment in lex(command, str(probe.work)) if segment[0].kind == "command"]
+    [invocation] = probe.run(command)
+
+    assert _handed(segment) == invocation.words == words
 
 
 @given(command=substitution_commands())
@@ -319,7 +372,7 @@ def test_arbitrary_unicode_returns_words_or_an_unresolvable_report(tmp_path, com
     assert segments is None or isinstance(segments, list)
 
 
-@given(command=structured_commands(UNRESOLVED_FORMS))
+@given(command=st.one_of(structured_commands(UNRESOLVED_FORMS), unsettled_reference_commands()))
 @settings(max_examples=250, deadline=None)
 def test_expansions_remain_unresolved(command):
     segments = lex(command, "/tmp")

@@ -9,16 +9,22 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
+import tomllib
 
 from hermetic import HOOKS_DIR, REPO_ROOT
 import pytest
+from test_capability_coverage import json_objects
 
 PLUGIN_DIR = HOOKS_DIR.parent
 AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ADAPTER = "harnesses/copilot/copilot-vscode-hook-adapter.py"
+ANTIGRAVITY_ADAPTER = "./harnesses/antigravity/antigravity-hook-adapter.py"
+# Antigravity reads a plugin's hooks only from this file, and runs each command in the plugin folder.
+ANTIGRAVITY_REGISTRATION = "hooks.json"
 # Each registration, and the plugin-root variable its harness sets for hook commands.
 REGISTRATIONS = {
     "harnesses/claude/hooks.json": "CLAUDE_PLUGIN_ROOT",
@@ -26,23 +32,20 @@ REGISTRATIONS = {
     "com.github.copilot/hooks/hooks.json": "PLUGIN_ROOT",
     "harnesses/pi/hooks.json": "PLUGIN_ROOT",
 }
-MANIFESTS = ("plugins/sentinel/.claude-plugin/plugin.json", "plugins/sentinel/plugin.json", "package.json")
+MANIFESTS = (
+    "plugins/sentinel/.claude-plugin/plugin.json",
+    "plugins/sentinel/.antigravity-plugin/plugin.json",
+    "plugins/sentinel/plugin.json",
+    "package.json",
+)
 CATALOGS = (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json", ".github/plugin/marketplace.json")
 EXTENSION_MANIFEST = "extensions/pi/package.json"
 
 
 def commands(registration: Path) -> list[str]:
     """Every command a registration declares, in either the nested or the flat event layout."""
-
-    def walk(node: object) -> list[str]:
-        if isinstance(node, dict):
-            own = [node["command"]] if isinstance(node.get("command"), str) else []
-            return own + [command for value in node.values() for command in walk(value)]
-        if isinstance(node, list):
-            return [command for item in node for command in walk(item)]
-        return []
-
-    return walk(json.loads(registration.read_text()))
+    tree = json.loads(registration.read_text())
+    return [obj["command"] for obj in json_objects(tree) if isinstance(obj.get("command"), str)]
 
 
 def manifest(relative: str) -> dict:
@@ -50,7 +53,7 @@ def manifest(relative: str) -> dict:
 
 
 class TestEachHarnessRunsOnlyItsOwnRegistration:
-    @pytest.mark.parametrize("default", ["hooks/hooks.json", "hooks.json", ".codex-plugin"])
+    @pytest.mark.parametrize("default", ["hooks/hooks.json", ".codex-plugin"])
     def test_no_file_another_harness_would_load_by_default(self, default) -> None:
         assert not (PLUGIN_DIR / default).exists()
 
@@ -66,6 +69,45 @@ class TestEachHarnessRunsOnlyItsOwnRegistration:
         declared = commands(PLUGIN_DIR / "com.github.copilot/hooks/hooks.json")
         assert declared
         assert {shlex.split(command)[0] for command in declared} == {f"${{PLUGIN_ROOT}}/{ADAPTER}"}
+
+    def test_the_antigravity_registration_runs_only_the_adapter(self) -> None:
+        declared = commands(PLUGIN_DIR / ANTIGRAVITY_REGISTRATION)
+        assert declared
+        assert {shlex.split(command)[0] for command in declared} == {ANTIGRAVITY_ADAPTER}
+
+    @pytest.mark.parametrize("registration", REGISTRATIONS)
+    def test_no_other_registration_selects_an_antigravity_tool(self, registration) -> None:
+        """A matcher that selects a tool name only Antigravity sends would route that harness's hooks by it."""
+        assert not selected_antigravity_spellings(PLUGIN_DIR / registration)
+
+
+def antigravity_only_spellings() -> set[str]:
+    """The tool names Antigravity sends that no other harness's vocabulary names."""
+    vocabulary = tomllib.loads((HOOKS_DIR / "tool-vocabulary.toml").read_text())
+
+    def spellings(harness: str) -> set[str]:
+        passthrough = vocabulary.get("passthrough", {}).get(harness, {}).get("tools", [])
+        return set(vocabulary["mappings"].get(harness, {})) | {entry["tool"] for entry in passthrough}
+
+    others = {harness for harness in vocabulary["mappings"] if harness != "antigravity"}
+    return spellings("antigravity") - {name for harness in others for name in spellings(harness)}
+
+
+def selected_antigravity_spellings(registration: Path) -> list[tuple[str, str]]:
+    """Each Antigravity-only tool name a matcher in the registration selects, with that matcher."""
+    tree = json.loads(registration.read_text())
+    matchers = [
+        obj["matcher"]
+        for obj in json_objects(tree)
+        if isinstance(obj.get("matcher"), str) and obj["matcher"] not in ("", "*")
+    ]
+    spellings = sorted(antigravity_only_spellings())
+    return [
+        (spelling, matcher)
+        for matcher in matchers
+        for spelling in spellings
+        if re.fullmatch(f"(?:{matcher})", spelling)
+    ]
 
 
 STUB_SHELL = '#!/bin/sh\nprintf "%s\\n" "$0" >> "$STUB_LOG"\n'
@@ -105,6 +147,20 @@ def test_every_command_starts_the_hook_in_the_installed_copy(stubbed_copy, tmp_p
     ran = [Path(line) for line in log.read_text().splitlines()]
     assert len(ran) == len(declared)
     assert all(path.resolve().is_relative_to(stubbed_copy.resolve()) for path in ran), ran
+
+
+def test_the_antigravity_registration_starts_the_adapter_in_the_installed_copy(stubbed_copy, tmp_path) -> None:
+    """Antigravity runs each command in the plugin folder, and older builds set no `PLUGIN_ROOT`."""
+    log = tmp_path / "ran.log"
+    env = {key: value for key, value in os.environ.items() if key not in REGISTRATIONS.values()}
+    env["STUB_LOG"] = str(log)
+    declared = commands(PLUGIN_DIR / ANTIGRAVITY_REGISTRATION)
+
+    for command in declared:
+        subprocess.run(["sh", "-c", command], input="{}", text=True, cwd=stubbed_copy, env=env, timeout=60, check=True)
+
+    ran = [Path(line).resolve() for line in log.read_text().splitlines()]
+    assert ran == [(stubbed_copy / ANTIGRAVITY_ADAPTER).resolve()] * len(declared)
 
 
 def sentinel_versions(root: Path) -> dict[str, str | None]:

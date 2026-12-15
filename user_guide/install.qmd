@@ -4,7 +4,7 @@ title: Install, update, and remove Sentinel
 
 Sentinel is a set of hooks: checks that an agent runs before each tool call.
 Each agent loads hooks only from its own installed plugins and settings, so Sentinel protects only the agents you install it in, and you must install it for each agent you use.
-Claude Code, Codex, and both Copilot agents install Sentinel as a plugin from this repository's marketplace (a catalog of plugins that the agent reads); Pi installs it as an extension from the repository's Git URL.
+Claude Code, Codex, and both Copilot agents install Sentinel as a plugin from this repository's marketplace (a catalog of plugins that the agent reads); Pi installs it as an extension from the repository's Git URL; Antigravity installs the plugin from its folder URL on GitHub.
 After you install, follow [your first session](first-session.qmd) to check that Sentinel responds.
 
 ::: {.callout-important}
@@ -181,6 +181,29 @@ Run `pi update git:github.com/ahgraber/sentinel-hooks`.
 ### Remove from Pi
 
 Run `pi remove git:github.com/ahgraber/sentinel-hooks`.
+
+## Google Antigravity
+
+### Install in Antigravity
+
+Run:
+
+```sh
+agy plugin install https://github.com/ahgraber/sentinel-hooks/tree/main/plugins/sentinel
+```
+
+Antigravity installs Sentinel in `~/.gemini/config/plugins/sentinel`, and `agy plugin list` shows it.
+Then start a new session.
+Antigravity installs from the `main` branch, so it gets changes as they merge, not at each release.
+
+### Update Antigravity's copy
+
+Antigravity has no update command.
+Run the install command again; it replaces the installed copy.
+
+### Remove from Antigravity
+
+Run `agy plugin uninstall sentinel`.
 
 ## Confirm that Sentinel runs
 

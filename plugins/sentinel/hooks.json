@@ -1,0 +1,42 @@
+{
+  "sentinel": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./harnesses/antigravity/antigravity-hook-adapter.py SessionStart",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./harnesses/antigravity/antigravity-hook-adapter.py PreInvocation",
+        "timeout": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./harnesses/antigravity/antigravity-hook-adapter.py PreToolUse",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./harnesses/antigravity/antigravity-hook-adapter.py PostToolUse",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -9,11 +9,12 @@ These requirements cover which locations are guarded, blocked, runnable, or writ
 
 ### Requirement: AgentHomesAreGuarded
 
-The manifest SHALL declare each agent's home directory guarded: `~/.claude/`, `~/.codex/`, `~/.copilot/`, and `~/.pi/agent/`.
+The manifest SHALL declare each agent's home directory guarded: `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.pi/agent/`, and `~/.gemini/`.
 
 An agent home holds the enforcement the agent loads at run time, its settings, its skills, and its instructions, and little else.
 One base declaration with the carve-outs beneath it is the shortest true statement of the posture, and a directory kind a harness adds later is guarded the day it appears.
 `~/.pi/` is declared at `agent/`, the directory Pi reads its settings, extensions, packages, and skills from.
+`~/.gemini/` is Antigravity's home, which holds its settings, its hooks, its installed plugins, its skills, and its rules.
 
 #### Scenario: WriteInAnAgentHome
 
@@ -26,6 +27,12 @@ One base declaration with the carve-outs beneath it is the shortest true stateme
 - **GIVEN** a path within any declared agent home that no block declaration covers
 - **WHEN** a tool call reads it
 - **THEN** the call proceeds
+
+#### Scenario: WriteInAntigravitysHome
+
+- **GIVEN** a session of a harness other than Antigravity
+- **WHEN** a tool call writes `~/.gemini/config/rules/a.md`
+- **THEN** the decision is `Ask`
 
 ### Requirement: EditorAgentSettingsAreGuarded
 
@@ -55,11 +62,12 @@ Such a layer is enforcement wherever it is stored, and a layer that does not exi
 
 ### Requirement: AgentCredentialsAreBlocked
 
-The manifest SHALL declare blocked each agent's stored authentication material, the Claude state file `~/.claude.json`, and the rendered MCP environment file.
+The manifest SHALL declare blocked each agent's stored authentication material, the Claude state file `~/.claude.json`, the rendered MCP environment file, and `~/.mcp-auth/`, where the `mcp-remote` bridge stores the OAuth tokens it obtains for MCP servers.
 
 No legitimate flow maintains a credential in-session, so a prompt there gains nothing and trains approval of the one request that should never come.
 The Claude state file holds account state and OAuth material beside MCP configuration, and the sandbox already denies reading it.
 The MCP environment file holds the API keys the MCP servers start with, and its suffix reaches no strong rule in `sensitive-path-blocking`.
+A token in `~/.mcp-auth/` grants an MCP server's access to any program that holds it, whichever agent's session the bridge obtained it for.
 
 #### Scenario: CredentialRead
 
@@ -73,12 +81,19 @@ The MCP environment file holds the API keys the MCP servers start with, and its 
 - **WHEN** a tool call writes it
 - **THEN** the call is refused on every agent, with no prompt
 
+#### Scenario: BridgeTokenRead
+
+- **GIVEN** a file in `~/.mcp-auth/`
+- **WHEN** a shell command copies it to the project
+- **THEN** the call is refused
+
 ### Requirement: SkillsRootsAreRunnable
 
-The manifest SHALL declare exec-through each skills root an agent loads: `~/.claude/skills/`, `~/.codex/skills/`, `~/.pi/agent/skills/`, `~/.agents/skills/`, and the skill directories of every plugin in a plugin install location.
+The manifest SHALL declare exec-through each skills root an agent loads: `~/.claude/skills/`, `~/.codex/skills/`, `~/.pi/agent/skills/`, `~/.agents/skills/`, `~/.gemini/config/skills/`, the built-in skills Antigravity installs under `~/.gemini/`, and the skill directories of every plugin in a plugin install location.
 
 A skill ships helper scripts and tells the agent to run them by path.
 The skill was installed by the user, writes to it still ask, and the sandbox and permission layers still gate what the script touches, so the run itself carries no risk a prompt would address.
+Antigravity loads skills from the `skills/` folder of each customization root, and `~/.gemini/config/` is its global root.
 
 #### Scenario: SkillScriptRun
 
@@ -92,18 +107,37 @@ The skill was installed by the user, writes to it still ask, and the sandbox and
 - **WHEN** a tool call writes it
 - **THEN** the decision is `Ask`
 
+#### Scenario: AntigravitySkillScriptRun
+
+- **GIVEN** a skill with a helper script in `~/.gemini/config/skills/` or in an installed Antigravity plugin's `skills/` folder
+- **WHEN** a shell command runs the script
+- **THEN** the call proceeds, and a write to the script asks
+
 ### Requirement: AgentMemoryIsWritable
 
-The manifest SHALL declare write-through the directory where an agent keeps its own memory across sessions, `~/.claude/projects/`.
+The manifest SHALL declare write-through each directory where an agent keeps its own memory or the working files of its conversations: `~/.claude/projects/` and `~/.gemini/antigravity-cli/brain/`.
 
 Memory is written in ordinary sessions and changes no enforcement.
 Gating it prompts on every note an agent keeps for itself, for no security gain.
+Antigravity writes each conversation's plans, notes, and transcript under `brain/`, in ordinary sessions, inside its guarded home.
 
 #### Scenario: MemoryWrite
 
-- **GIVEN** a file under the declared memory directory
+- **GIVEN** a file under a declared memory directory
 - **WHEN** a tool call writes it
 - **THEN** the call proceeds
+
+#### Scenario: AntigravityConversationFileWrite
+
+- **GIVEN** an Antigravity session
+- **WHEN** a tool call writes a file in the conversation's folder under `~/.gemini/antigravity-cli/brain/`
+- **THEN** the call proceeds
+
+#### Scenario: AntigravityHomeOutsideTheConversations
+
+- **GIVEN** an Antigravity session
+- **WHEN** a tool call writes `~/.gemini/antigravity-cli/settings.json`
+- **THEN** the decision is `Ask`
 
 ### Requirement: InstructionTextIsGuarded
 
@@ -119,17 +153,57 @@ The cost is one prompt per instruction edit, which is authoring the operator doe
 - **WHEN** a tool call writes it
 - **THEN** the decision is `Ask`
 
-### Requirement: NameHeuristicExceptionIsDeclared
+### Requirement: TrustStoresAreDeclared
 
-The manifest SHALL declare, as an exception for the name-heuristic surface, the tracked program that renders the MCP environment file and holds no secret itself.
+The manifest SHALL declare, as exceptions for the trust-store surface, the CA certificate bundles that TLS clients read on the supported platforms, and each path that a link to one of them passes through.
 
-The program is named for the file it renders, and `sensitive-path-blocking` `TheNameHeuristicIsExcusedOnlyByDeclaration` excuses a name only where the manifest says so.
+The declarations are:
 
-#### Scenario: RendererIsReadable
+- Linux: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/pki/tls/cacert.pem`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, `/etc/ssl/cert.pem`, `/etc/pki/tls/cert.pem`, `/etc/ssl/certs/ca-bundle.crt`, and `/etc/ca-certificates/extracted/tls-ca-bundle.pem`
+- macOS: `/private/etc/ssl/cert.pem`, the spelling of `/etc/ssl/cert.pem` through the `/etc` link
+- Homebrew: `/opt/homebrew/etc/openssl@3/cert.pem`, `/opt/homebrew/etc/ca-certificates/cert.pem`, `/usr/local/etc/openssl@3/cert.pem`, and `/usr/local/etc/ca-certificates/cert.pem`
+- Nix system bundle: `/etc/static/ssl/certs/ca-certificates.crt`, `/etc/static/ssl/certs/ca-bundle.crt`, `/private/etc/ssl/certs/ca-certificates.crt`, `/private/etc/static/ssl/certs/ca-certificates.crt`, and `/run/current-system/sw/etc/ssl/certs/ca-certificates.crt`
+- Nix store and profiles: `/nix/**/etc/ssl/certs/ca-bundle.crt`, `/nix/**/etc/ssl/certs/ca-certificates.crt`, and `/nix/store/*-ca-certificates.crt`
+- Nix user profile: `~/.nix-profile/etc/ssl/certs/ca-bundle.crt` and `~/.local/state/nix/profiles/*/etc/ssl/certs/ca-bundle.crt`
+- Python: `/**/site-packages/certifi/cacert.pem` and `/**/dist-packages/certifi/cacert.pem`
 
-- **GIVEN** the declared renderer program
-- **WHEN** a tool call reads it
-- **THEN** the call proceeds
+These files hold public certificates only.
+`sensitive-path-blocking` `TrustStoreReadIsExcusedOnlyByDeclaration` excuses a read of a declared path and nothing else.
+
+A wildcard declaration SHALL lie under `/nix/` or under `~/.local/state/nix/profiles/`, or SHALL end in `/certifi/cacert.pem`.
+Nothing under `/nix` holds a user's own key, Nix names the profiles under `~/.local/state/nix/profiles/` itself (`profile`, `profile-12-link`), and a `certifi` bundle is installed by a package manager.
+A user can change a file in a user profile, so a read of it proceeds only through the link chain Nix makes into `/nix/store`.
+A wildcard elsewhere would cover files that a user names: `/opt/homebrew/etc/*/cert.pem` would also cover a server's own `cert.pem`, which can hold its private key.
+
+No trust-store declaration SHALL name a directory.
+A certificate directory such as `/etc/ssl/certs/` can hold other files that an administrator keeps there.
+
+The exception matches each spelling against the declarations as written, so a link to a bundle is readable only where each path it passes through is declared.
+For each declared bundle present on a machine, every spelling of it SHALL match a declaration.
+
+#### Scenario: EachTrustStoreIsDeclared
+
+- **GIVEN** the shipped manifest
+- **WHEN** its trust-store exceptions are read
+- **THEN** they name exactly the declarations listed above
+
+#### Scenario: EveryHopOfAPresentBundleIsDeclared
+
+- **GIVEN** a declared bundle that is present on the test machine, as a file or as a link
+- **WHEN** each spelling of its path is listed: the path as written, each path its links pass through, and the resolved path
+- **THEN** each spelling matches a trust-store declaration
+
+#### Scenario: AWildcardOutsideTheNixStoreOrCertifiIsInvalid
+
+- **GIVEN** a trust-store exception whose pattern holds a wildcard, lies outside `/nix/` and `~/.local/state/nix/profiles/`, and does not end in `/certifi/cacert.pem`
+- **WHEN** the manifest is validated
+- **THEN** validation fails
+
+#### Scenario: ATrustStoreExceptionIsNotADirectory
+
+- **GIVEN** a trust-store exception whose pattern ends in `/`
+- **WHEN** the manifest is validated
+- **THEN** validation fails, because a certificate directory can hold files that are not public
 
 ### Requirement: DotenvPlaceholdersAreDeclared
 
@@ -161,6 +235,8 @@ The enforcement floor SHALL cover every settings file in which a supported harne
 
 A harness switches Sentinel off from these files, through settings such as `enabledPlugins` and `disableAllHooks`, so a write to one of them is a write to enforcement.
 For Copilot CLI these are `~/.copilot/settings.json`, `~/.copilot/config.json`, which records its installed plugins, and a project's `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, and `.claude/settings*.json`.
+For Antigravity these are `~/.gemini/config/config.json`, which records whether each installed plugin is enabled, `~/.gemini/config/hooks.json`, whose hook groups each carry their own `enabled` switch, `~/.gemini/config/plugins/`, from which Antigravity loads each plugin folder it finds, with no install step, and `~/.gemini/config/plugins.json` and a project's `.agents/plugins.json`, whose `exclude` switches an installed plugin off.
+A project's `.agents/plugins.json` is covered as the project start-up files are, in the working directory, in every directory above it, and at every depth of every Git checkout.
 The files of the other harnesses are in the floor already as their permission and settings files.
 
 #### Scenario: CopilotSettingsDisableTheHooks
@@ -173,6 +249,24 @@ The files of the other harnesses are in the floor already as their permission an
 
 - **GIVEN** a broad project grant
 - **WHEN** a tool call writes the project's `.github/copilot/settings.local.json`
+- **THEN** the decision is `Ask`
+
+#### Scenario: AntigravityPluginSwitchIsWritten
+
+- **GIVEN** a broad grant over `~/.gemini/`
+- **WHEN** a tool call writes `~/.gemini/config/config.json`
+- **THEN** the decision is `Ask`
+
+#### Scenario: PluginFolderIsAddedForAntigravity
+
+- **GIVEN** a broad grant over `~/.gemini/`
+- **WHEN** a shell command creates a folder in `~/.gemini/config/plugins/`
+- **THEN** the decision is `Ask`
+
+#### Scenario: AntigravityPluginListIsWritten
+
+- **GIVEN** a project the user works in
+- **WHEN** a tool call writes the project's `.agents/plugins.json`
 - **THEN** the decision is `Ask`
 
 ### Requirement: InstalledEnforcementIsInTheFloor
@@ -250,13 +344,14 @@ No declaration in either policy file takes the user policy out of the floor.
 
 The enforcement floor SHALL cover each file and directory of a project from which a supported harness starts a program or loads code when a session starts.
 
-These are the MCP server lists `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json`, and `.pi/mcp.json`, the extension directories `.pi/extensions/` and `.github/extensions/`, the language server list `.github/lsp.json`, and the task file `.vscode/tasks.json`.
+These are the MCP server lists `.mcp.json`, `.github/mcp.json`, `.vscode/mcp.json`, `.pi/mcp.json`, and `.agents/mcp_config.json`, the extension directories `.pi/extensions/` and `.github/extensions/`, the language server list `.github/lsp.json`, the task file `.vscode/tasks.json`, Antigravity's hook file `.agents/hooks.json` and plugin directory `.agents/plugins/`, and Antigravity's project configuration `.gemini/config.json`.
 Each is covered in the working directory, in every directory above it, and at every depth of every Git checkout.
 A harness loads these files from the directory a session starts in, which need not be the root of the checkout.
 
 A harness asks the user to trust a project once, and then loads these files at every start with no further prompt.
 A file an agent writes there runs with the user's permissions before any tool call, so no hook judges what it does.
 The harness of the session that writes the file need not be the harness that loads it.
+A hook in Antigravity's `.agents/hooks.json` or `.agents/plugins/` also runs beside Sentinel's hooks on every later tool call.
 
 #### Scenario: McpServerListIsWritten
 
@@ -286,6 +381,24 @@ The harness of the session that writes the file need not be the harness that loa
 
 - **GIVEN** a project that holds `.mcp.json`
 - **WHEN** a tool call reads it
+- **THEN** the call proceeds
+
+#### Scenario: AntigravityHookFileIsWritten
+
+- **GIVEN** a project the user works in
+- **WHEN** a tool call writes the project's `.agents/hooks.json`
+- **THEN** the decision is `Ask`
+
+#### Scenario: AntigravityPluginIsAddedToTheProject
+
+- **GIVEN** a session of a harness other than Antigravity
+- **WHEN** a shell command creates a folder in the project's `.agents/plugins/`
+- **THEN** the decision is `Ask`
+
+#### Scenario: SkillsBesideTheAntigravityFilesStayRunnable
+
+- **GIVEN** a project that holds a skill with a helper script in `.agents/skills/`
+- **WHEN** a shell command runs that script by path
 - **THEN** the call proceeds
 
 ### Requirement: ProjectSettingsAreInTheFloorAtAnyDepth

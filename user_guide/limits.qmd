@@ -11,7 +11,8 @@ Sentinel reads the text of each command before it runs, but it does not run the 
 A command whose effect is not visible in its text can therefore get past Sentinel, for example:
 
 - a program given to an interpreter, such as `uv run python -c 'print(open(".env").read())'`
-- a file name kept in a variable, such as `f=.env; cat "$f"`
+- a file name kept in a variable that Sentinel cannot read as its value, such as `export f=.env; cat "$f"`.
+  Sentinel reads a variable as its value only when the command sets it once, on a line of its own or before `;` or `&&`, to text with no other variable in it, as in `f=.env; cat "$f"`, which it refuses
 - a command inside `bash -c` or `eval`
 - a symbolic link that points to a secret
 - a recursive search of a directory that holds a secret, such as `grep -r token ~`
@@ -48,6 +49,9 @@ Where an agent cannot do what the policy requires, Sentinel takes the safer resu
 - Copilot CLI cannot show a question in a session started with `-p` or in autopilot mode, so it refuses those actions.
 - In Copilot CLI's assisted mode, a model can answer Sentinel's questions in your place.
   Sentinel cannot prevent this, but the session-start report warns when your settings allow it.
+- Antigravity can show a question only before a shell command, a file read, or a write of a whole file, so Sentinel refuses an edit to part of a file, an MCP tool call, or another action it would otherwise ask you about.
+- Antigravity lets every action through when Sentinel's hooks cannot start, for example when `uv` is missing, and then shows no session-start report.
+  Check the [prerequisites](install.qmd#prerequisites) before you use Antigravity, and follow [your first session](first-session.qmd) to see Sentinel respond.
 
 If your work often needs actions that Sentinel asks about, use an agent that can show you the question.
 

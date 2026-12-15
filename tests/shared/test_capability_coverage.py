@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+from types import ModuleType
 from typing import Literal
 
 import pytest
@@ -20,6 +21,7 @@ TESTS_ROOT = REPO_ROOT / "tests" / "shared"
 REGISTRATIONS = (
     *sorted(HARNESSES_ROOT.glob("*/hooks.json")),
     PLUGIN_ROOT / "com.github.copilot" / "hooks" / "hooks.json",
+    PLUGIN_ROOT / "hooks.json",
 )
 
 CapabilityKind = Literal["enforcement", "mechanism", "posture", "conformance", "harness"]
@@ -55,7 +57,7 @@ CAPABILITIES: Mapping[str, Capability] = {
         "harness",
         ("pi/runner.ts", "pi/decode.ts", "pi/combine.ts"),
     ),
-    "hook-interface": Capability("mechanism", ("hook_response.py",)),
+    "hook-interface": Capability("mechanism", ("hook_response.py", "hook_dispatch.py")),
     "hook-registration": Capability("harness", ("pi/registration.ts", "pi/matcher.ts")),
     "hook-tampering-blocking": Capability("enforcement", ("block-hook-tampering.py",)),
     "path-matching": Capability("mechanism", ("guarded_paths.py",)),
@@ -125,41 +127,67 @@ def hook_coverage_errors(
     return [f"hooks have no capability or tooling record: {sorted(unclaimed)}"] if unclaimed else []
 
 
-def _pi_dispatched_hooks() -> tuple[str, ...]:
-    spec = importlib.util.spec_from_file_location("hook_dispatch", HARNESSES_ROOT / "pi" / "hook-dispatch.py")
+def load_module(name: str, path: Path) -> ModuleType:
+    """Import a module by location, for a file whose name is not a valid identifier."""
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.PYTHON_HOOKS
+    return module
+
+
+def _dispatched_hooks() -> tuple[str, ...]:
+    """Return the hooks `hook_dispatch.py` runs for an adapter that dispatches through it."""
+    return load_module("hook_dispatch", HOOKS_ROOT / "hook_dispatch.py").PYTHON_HOOKS
+
+
+ANTIGRAVITY_ADAPTER = HARNESSES_ROOT / "antigravity" / "antigravity-hook-adapter.py"
+
+
+def _antigravity_tool_hooks() -> tuple[str, ...]:
+    """Return the hooks the Antigravity adapter runs before a tool call."""
+    adapter = load_module("antigravity_hook_adapter", ANTIGRAVITY_ADAPTER)
+    return (*_dispatched_hooks(), *(argv[0] for argv, _ in adapter.SHELL_HOOKS), "refuse-unlisted-tools.py")
 
 
 # Hooks that a registered adapter or launcher runs without the registration naming
-# them. Both adapters refuse a tool the vocabulary does not map, so each carries
-# unlisted-tool refusal in place of the hook.
+# them. Each adapter refuses a tool the vocabulary does not map, so each carries
+# unlisted-tool refusal in place of the hook. The Antigravity adapter also runs
+# the session-start check, and the git baseline before each model call and after
+# a shell command.
 RUN_BY: Mapping[str, tuple[str, ...]] = {
+    "antigravity-hook-adapter.py": (*_antigravity_tool_hooks(), "session-tool-checks.sh", "git-baseline.sh"),
     "copilot-vscode-hook-adapter.py": ("refuse-unlisted-tools.py",),
-    "hook-dispatch.py": (*_pi_dispatched_hooks(), "refuse-unlisted-tools.py"),
+    "hook-dispatch.py": (*_dispatched_hooks(), "refuse-unlisted-tools.py"),
     "session-tool-checks.sh": ("session-policy-checks.py",),
 }
 SCRIPT_NAME_RE = re.compile(r"[\w.-]+\.(?:py|sh)\b")
 
 
-def _commands(node: object) -> Iterator[str]:
+def json_objects(node: object) -> Iterator[dict]:
+    """Yield every JSON object in `node`, each before the objects it holds."""
     if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "command" and isinstance(value, str):
-                yield value
-            else:
-                yield from _commands(value)
+        yield node
+        children: Iterable[object] = node.values()
     elif isinstance(node, list):
-        for item in node:
-            yield from _commands(item)
+        children = node
+    else:
+        return
+    for child in children:
+        yield from json_objects(child)
+
+
+def _commands(node: object) -> Iterator[str]:
+    return (obj["command"] for obj in json_objects(node) if isinstance(obj.get("command"), str))
+
+
+def _scripts_named(node: object) -> set[str]:
+    """Return the script names the commands in `node` hold."""
+    return {name for command in _commands(node) for name in SCRIPT_NAME_RE.findall(command)}
 
 
 def hooks_run(registration: Path, run_by: Mapping[str, tuple[str, ...]]) -> set[str]:
     """Return the scripts a registration runs, directly or through an adapter or launcher."""
-    run = {
-        name for command in _commands(json.loads(registration.read_text())) for name in SCRIPT_NAME_RE.findall(command)
-    }
+    run = _scripts_named(json.loads(registration.read_text()))
     pending = list(run)
     while pending:
         for hook in run_by.get(pending.pop(), ()):
@@ -220,6 +248,16 @@ def test_every_hook_is_claimed_by_a_capability_or_tooling_record() -> None:
 def test_every_registration_runs_every_enforcement_hook() -> None:
     errors = registration_coverage_errors(REGISTRATIONS, CAPABILITIES, RUN_BY)
     assert not errors, "\n".join(errors)
+
+
+def test_the_antigravity_adapter_runs_the_hooks_claude_code_runs_before_a_tool_call() -> None:
+    """The adapter names its hooks in code, so a hook added to Claude Code's registration is not added to it.
+
+    The adapter runs the drift check before each model call instead, because Antigravity
+    gives the model no message from a `PreToolUse` answer that allows the call.
+    """
+    claude = json.loads((HARNESSES_ROOT / "claude" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    assert {*_antigravity_tool_hooks(), "git-baseline.sh"} == _scripts_named(claude)
 
 
 def test_registration_missing_an_enforcement_hook_fails_coverage(tmp_path: Path) -> None:

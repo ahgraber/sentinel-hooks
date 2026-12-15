@@ -56,12 +56,64 @@ def test_broad_grant_preserves_content_but_not_enforcement(policy_world):
     assert any("does not apply" in finding and "hooks/local.py" in finding for finding in rules.findings)
 
 
-@pytest.mark.parametrize("target", ["~/.copilot/settings.json", "~/.copilot/config.json"])
-def test_copilot_plugin_switches_hold_against_a_broad_grant(policy_world, target):
-    """Validates: CopilotSettingsDisableTheHooks."""
-    rules = policy(policy_world, write=["~/.copilot/"])
+@pytest.mark.parametrize(
+    ("home", "target"),
+    [
+        ("~/.copilot/", "~/.copilot/settings.json"),
+        ("~/.copilot/", "~/.copilot/config.json"),
+        ("~/.gemini/", "~/.gemini/config/config.json"),
+        ("~/.gemini/", "~/.gemini/config/hooks.json"),
+        ("~/.gemini/", "~/.gemini/config/plugins.json"),
+    ],
+)
+def test_plugin_switches_hold_against_a_broad_grant_of_the_agent_home(policy_world, home, target):
+    """Validates: CopilotSettingsDisableTheHooks, AntigravityPluginSwitchIsWritten."""
+    rules = policy(policy_world, write=[home])
     assert rules.verdict(target, "write") == "guarded"
-    assert rules.verdict("~/.copilot/notes", "write") == "write-through"
+    assert rules.verdict(f"{home}notes", "write") == "write-through"
+
+
+def tamper_decision(monkeypatch, capsys, rules: PathPolicy, agent: str, payload: dict) -> tuple[int, str]:
+    """Run block-hook-tampering in this process under `rules`, as `agent`; return its exit status and stdout."""
+    hook = load_hook("block-hook-tampering")
+    install_policy(monkeypatch, hook, rules)
+    monkeypatch.setenv("AI_HOOK_AGENT", agent)
+    monkeypatch.setattr(hook.sys, "stdin", io.StringIO(json.dumps(payload)))
+    with pytest.raises(SystemExit) as stopped:
+        hook.main()
+    return stopped.value.code, capsys.readouterr().out
+
+
+def test_a_plugin_folder_added_for_antigravity_asks_against_a_broad_grant(policy_world, monkeypatch, capsys):
+    """Validates: PluginFolderIsAddedForAntigravity."""
+    _, repo, _ = policy_world
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "mkdir ~/.gemini/config/plugins/added"},
+        "cwd": str(repo),
+    }
+    code, out = tamper_decision(monkeypatch, capsys, policy(policy_world, write=["~/.gemini/"]), "claude", payload)
+    assert code == 0
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "root",
+    [".gemini/config/skills", ".gemini/config/plugins/research/skills", ".gemini/antigravity-cli/builtin/skills"],
+)
+def test_an_antigravity_skill_script_runs_and_a_write_to_it_asks(tmp_path, root):
+    """Validates: AntigravitySkillScriptRun."""
+    home, work = tmp_path / "home", tmp_path / "work"
+    work.mkdir()
+    script = home / root / "review" / "scripts" / "check.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    agents = ["claude", "antigravity"]
+    run = {"tool_name": "Bash", "tool_input": {"command": f"sh {script}"}}
+    write = {"tool_name": "Write", "tool_input": {"file_path": str(script)}}
+    assert hook_chain.verdicts(run, agents, home, work) == dict.fromkeys(agents, "allow")
+    assert hook_chain.verdicts(write, agents, home, work) == dict.fromkeys(agents, "ask")
 
 
 def test_grant_inside_the_floor_is_reported(policy_world):
@@ -240,31 +292,13 @@ def test_validator_does_not_recommend_a_grant_over_the_floor(policy_world):
 )
 def test_home_grant_keeps_each_harness_settings_gated(policy_world, monkeypatch, capsys, agent, target):
     _, repo, _ = policy_world
-    rules = policy(policy_world, write=["~/"])
-    hook = load_hook("block-hook-tampering")
-    install_policy(monkeypatch, hook, rules)
-    monkeypatch.setenv("AI_HOOK_AGENT", agent)
-    monkeypatch.setattr(
-        hook.sys,
-        "stdin",
-        io.StringIO(
-            json.dumps(
-                {
-                    "tool_name": "Write",
-                    "tool_input": {"file_path": target},
-                    "cwd": str(repo),
-                }
-            )
-        ),
-    )
-    with pytest.raises(SystemExit) as stopped:
-        hook.main()
-    output = capsys.readouterr()
+    payload = {"tool_name": "Write", "tool_input": {"file_path": target}, "cwd": str(repo)}
+    code, out = tamper_decision(monkeypatch, capsys, policy(policy_world, write=["~/"]), agent, payload)
     if agent == "codex":
-        assert stopped.value.code == 2
+        assert code == 2
     else:
-        assert stopped.value.code == 0
-        assert json.loads(output.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert code == 0
+        assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
 
 PLUGINS = "~/.claude/plugins/"
@@ -487,18 +521,13 @@ class TestTheUserPolicyIsInTheFloor:
         user_policy = self.location(policy_world)
         user_policy.parent.mkdir(parents=True)
         user_policy.touch()
-        hook = load_hook("block-hook-tampering")
-        install_policy(monkeypatch, hook, policy(policy_world, user_policy=user_policy))
-        monkeypatch.setenv("AI_HOOK_AGENT", agent)
         payload = {"tool_name": "Bash", "tool_input": {"command": f"rm -r {home / removed}"}, "cwd": str(repo)}
-        monkeypatch.setattr(hook.sys, "stdin", io.StringIO(json.dumps(payload)))
-        with pytest.raises(SystemExit) as stopped:
-            hook.main()
-        output = capsys.readouterr()
+        rules = policy(policy_world, user_policy=user_policy)
+        code, out = tamper_decision(monkeypatch, capsys, rules, agent, payload)
         if agent == "codex":
-            assert stopped.value.code == 2
+            assert code == 2
         else:
-            assert json.loads(output.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+            assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
     @pytest.mark.parametrize("outside_the_home", [False, True])
     def test_the_shipped_hook_asks_before_a_write_to_it(self, tmp_path, outside_the_home):

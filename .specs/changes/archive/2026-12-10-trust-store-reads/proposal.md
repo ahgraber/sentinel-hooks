@@ -176,3 +176,18 @@ Its rule matches a `*.pem` name in the command text, which `secret-access-blocki
 - 2026-12-06 Do not excuse a trust store that a command names only as a variable's value, such as `SSL_CERT_FILE=<venv bundle> uv pip install x`.
   A probe in a sandbox that allows the default bundle showed `curl`, Python, and `uv` reaching HTTPS with no CA variable set, so agents set `SSL_CERT_FILE` only when the sandbox denies the default bundle.
   Decided with the user.
+- 2026-12-06 Allow a trust-store wildcard under `~/.local/state/nix/profiles/` as well as under `/nix/` and in a `certifi` path.
+  Implementation found that the approved list declares `~/.local/state/nix/profiles/*/etc/ssl/certs/ca-bundle.crt`, which the approved wildcard rule rejected; Nix names the profiles there, so no literal list covers them.
+  Decided with the user.
+- 2026-12-06 In `block-leaks`, a trust-store declaration excuses only the key-like file name; a credential directory in the same path still refuses the command.
+  Implementation found that the `certifi` wildcard covers a path under `~/.ssh/`, which `block-sensitive-paths` refuses to read and the requirement as first written would have let a network command upload.
+  The user chose this over a credential-directory check inside the trust-store matcher, which would add a third hand-kept copy of the credential-directory list.
+  Decided with the user.
+- 2026-12-09 Keep `block-leaks`' exception for a trust store the user can change, though it also lets a command upload the bundle.
+  Verification found that `curl -F f=@<venv bundle>` passes both hooks, so a server that echoes the request can return the contents of a bundle the user can change to the agent.
+  Refusing such a bundle in `block-leaks` would restore the refusal of `curl --cacert <venv bundle>`; `program-semantics-table` closes the gap with the `path-load` effect.
+  Decided with the user.
+- 2026-12-09 The user can change a file the user owns, or whose directory the user owns, whatever its permissions.
+  Verification found that `chmod -R a-w` on a `certifi` directory passes the hooks and makes a bundle the user owns readable, and that a write check inside a sandbox reports a file the user owns as unwritable.
+  Single-user Nix installs lose the Nix bundle reads; the check moves to `guarded_paths.py` so that other hooks ask it the same way.
+  Decided with the user.

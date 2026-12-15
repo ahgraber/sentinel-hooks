@@ -610,3 +610,178 @@ def test_a_write_to_another_agents_guarded_location_asks(world, monkeypatch, cap
     else:
         assert stopped.value.code == 0
         assert json.loads(result.out)["hookSpecificOutput"]["permissionDecision"] == "ask"
+
+
+def _agent_decision(world, monkeypatch, capsys, command, agent):
+    """Return the tamper hook's decision on a Bash command for `agent`, and the reason it gives."""
+    _, repo, hook = world
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": str(repo),
+        "transcript_path": "/tmp/transcript.jsonl",
+    }
+    monkeypatch.setenv("AI_HOOK_AGENT", agent)
+    monkeypatch.setattr(hook.sys, "stdin", io.StringIO(json.dumps(payload)))
+    with pytest.raises(SystemExit) as stopped:
+        hook.main()
+    captured = capsys.readouterr()
+    if stopped.value.code == 2:
+        return "block", captured.err
+    if captured.out:
+        return "ask", json.loads(captured.out)["hookSpecificOutput"]["permissionDecisionReason"]
+    return "allow", ""
+
+
+# Each command with its verdict on an agent that can ask; an agent that cannot refuses where that one asks.
+PLAIN_ASSIGNMENT_CASES = {
+    "a read through an assigned variable": ("D=~/base; cat $D/file", "allow"),
+    "a read through a variable set on its own line": ("D=~/base\ncat $D/file", "allow"),
+    "a read through a variable set before &&": ('D=~/base && cat "${D}/file"', "allow"),
+    "a read through two variables": ("D=~/base; N=file; head -n 1 $D/$N", "allow"),
+    "an assignment alone": ("D=~/base/file", "allow"),
+    "an assignment whose variable no word uses": ("D=~/base/file; cat /tmp/x", "allow"),
+    "a removal through an assigned variable": ("D=~/base; rm $D/file", "ask"),
+    "a write through a part of the path": ("A=~/ba; touch ${A}se/file", "ask"),
+    "a write through two variables": ('D=~; N=base; rm -rf "$D/$N"', "ask"),
+    "a redirection through an assigned variable": ("D=~/base; echo x > $D/file", "ask"),
+    "a write through a name a continued line completes": ('TS=~/base/file; T=/tmp/x; echo x > "$T\\\nS"', "ask"),
+    "a write through a continued HOME name": ('HOMEX=~/base/file; echo x > "$HOME\\\nX"', "ask"),
+    "a write through a variable printf sets": (
+        'V=-v; G=~/base/file; A=/tmp/x; printf $V A %s "$G"; echo x > "$A"',
+        "ask",
+    ),
+    "a write through a variable a redirected printf sets": (
+        'G=~/base/file; A=/tmp/x; >/dev/null printf -v A %s "$G"; echo x > "$A"',
+        "ask",
+    ),
+    "an assignment beside an unrecognized command": ("D=~/base/file; unknown-program", "ask"),
+    "an assignment to PATH": ("PATH=/tmp; cat ~/base/file", "ask"),
+    "an assignment to IFS": ("IFS=/; cat ~/base/file", "ask"),
+    "an assignment to a bash variable after the read": ("cat ~/base/file; PATH=/tmp", "ask"),
+    "an assignment to a name the session exports": ("SESSION_EXPORTED=y; cat ~/base/file", "ask"),
+    "an assignment to a Perl option name": ("PERL5OPT=-Mx; shasum ~/base/file", "ask"),
+    "an assignment to a loader name": ("LD_PRELOAD=/tmp/x.so; cat ~/base/file", "ask"),
+    "an assignment to a Git name": ("GIT_SSH_COMMAND=x; cat ~/base/file", "ask"),
+    "an assignment to a proxy name": ("https_proxy=http://x; cat ~/base/file", "ask"),
+    "an assignment to an interpreter option name": ("NODE_OPTIONS=--require=/tmp/x; cat ~/base/file", "ask"),
+    "an export": ("export D=~/base; cat $D/file", "ask"),
+    "an assignment before a program": ("D=~/base cat ~/base/file", "ask"),
+    "a variable the command does not set": ("cat $D/file ~/base/file", "ask"),
+    "a block location in a value": ("K=~/base/private", "block"),
+    "a block location read through a variable": ("K=~/base/private; cat $K", "block"),
+    "nothing guarded": ("D=/tmp; cat $D/x", "allow"),
+}
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize(("command", "expected"), PLAIN_ASSIGNMENT_CASES.values(), ids=PLAIN_ASSIGNMENT_CASES.keys())
+def test_a_plain_assignment_is_judged_by_its_uses(world, monkeypatch, capsys, agent, command, expected):
+    """Validates: APlainAssignmentIsJudgedByItsUses."""
+    monkeypatch.setenv("SESSION_EXPORTED", "x")
+
+    decision, _ = _agent_decision(world, monkeypatch, capsys, command, agent)
+
+    assert decision == ("block" if expected == "ask" and agent == "codex" else expected)
+
+
+def test_a_redirection_through_a_variable_meets_the_write_gate(world, monkeypatch, capsys):
+    _, reason = _agent_decision(world, monkeypatch, capsys, "D=~/base; echo x > $D/file", "claude")
+
+    assert "would modify agent enforcement" in reason
+    assert "Recognition stopped" not in reason
+
+
+@pytest.mark.parametrize(
+    ("command", "assigned"),
+    [
+        ("D=/a", (("D", "shell"),)),
+        ("D=/a N=b", (("D", "shell"), ("N", "shell"))),
+        ("PATH=/a", (("PATH", "bash"),)),
+        ("BASH_NEW=1", (("BASH_NEW", "bash"),)),
+        ("SESSION_EXPORTED=y", (("SESSION_EXPORTED", "exported"),)),
+        ("D=/a IFS=/ SESSION_EXPORTED=y", (("D", "shell"), ("IFS", "bash"), ("SESSION_EXPORTED", "exported"))),
+        (
+            "PERL5LIB=/a DYLD_INSERT_LIBRARIES=/b HTTPS_PROXY=c",
+            (("PERL5LIB", "setting"), ("DYLD_INSERT_LIBRARIES", "setting"), ("HTTPS_PROXY", "setting")),
+        ),
+        ("JAVA_TOOL_OPTIONS=-x GIT_DIR=/a", (("JAVA_TOOL_OPTIONS", "setting"), ("GIT_DIR", "setting"))),
+        (
+            "PYTHONPATH=/a NODE_OPTIONS=-x RUBYOPT=-y RUBYLIB=/b",
+            (("PYTHONPATH", "setting"), ("NODE_OPTIONS", "setting"), ("RUBYOPT", "setting"), ("RUBYLIB", "setting")),
+        ),
+        (
+            "PROXY=x LD=y GITHUB=z NODE=a RUBY=b",
+            (("PROXY", "shell"), ("LD", "shell"), ("GITHUB", "shell"), ("NODE", "shell"), ("RUBY", "shell")),
+        ),
+        ("D=$OTHER", ()),
+        ("D=/a cat x", ()),
+        ("D=/a > /tmp/out", ()),
+        ("D+=/a", ()),
+        ("export D=/a", ()),
+        ("cat D=/a", ()),
+    ],
+)
+def test_a_segment_of_plain_assignments_records_each_name_and_its_reach(world, monkeypatch, command, assigned):
+    _, repo, hook = world
+    monkeypatch.setenv("SESSION_EXPORTED", "x")
+
+    [segment] = hook.bash_commands.read(command, str(repo)).segments
+
+    assert segment.assigned == assigned
+    assert segment.stays_in_the_shell is (bool(assigned) and all(reach == "shell" for _, reach in assigned))
+
+
+@pytest.mark.parametrize(
+    ("command", "names"),
+    [
+        ("PATH=/tmp; cat ~/base/file", ["`PATH`", "bash's own variables"]),
+        ("D=/a; IFS=/; unknown-program ~/base/file", ["`IFS`", "bash's own variables"]),
+        ("SESSION_EXPORTED=y; cat ~/base/file", ["`SESSION_EXPORTED`", "this session exports"]),
+        ("GIT_SSH_COMMAND=x; cat ~/base/file", ["`GIT_SSH_COMMAND`", "a name programs read as a setting"]),
+        ("D=~/base cat ~/base/file", ["an environment assignment"]),
+    ],
+)
+def test_an_assignment_that_stops_recognition_is_named_with_its_reach(world, monkeypatch, command, names):
+    _, repo, hook = world
+    monkeypatch.setenv("SESSION_EXPORTED", "x")
+
+    reason = hook.bash_commands.read(command, str(repo)).stopping_syntax()
+
+    assert all(name in reason for name in names)
+    assert not hook.offers_accepted_forms(reason)
+    assert hook.bash_commands.refusal_instruction(reason) == hook.Instruction.STOP
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["D=~/base/file; sed -n 1p ~/base/file", "D=~/base; sed -n 1p $D/file", "D=/tmp/x\nsed -n 1p ~/base/file"],
+)
+def test_a_plain_assignment_beside_an_unknown_program_is_not_the_reason(world, command):
+    """The reason names what to rewrite, and rewriting the assignment would change nothing."""
+    _, repo, hook = world
+
+    reason = hook.bash_commands.read(command, str(repo)).stopping_syntax()
+
+    assert hook.offers_accepted_forms(reason)
+    assert "assignment" not in reason
+
+
+def test_a_placeholder_refusal_names_the_assignment_that_stopped_recognition(tmp_path, capsys):
+    hook = load_hook("block-sensitive-paths")
+
+    with pytest.raises(SystemExit):
+        hook.block_placeholder_form(".env.example", "IFS=/; unknown-program .env.example", str(tmp_path))
+
+    assert "an assignment to `IFS`, one of bash's own variables" in capsys.readouterr().err
+
+
+def test_a_placeholder_refusal_beside_a_plain_assignment_offers_the_read_forms(tmp_path, capsys):
+    hook = load_hook("block-sensitive-paths")
+
+    with pytest.raises(SystemExit):
+        hook.block_placeholder_form(".env.example", "F=x; unknown-program .env.example", str(tmp_path))
+
+    message = capsys.readouterr().err
+    assert "assignment" not in message
+    assert "Recognized reads use" in message

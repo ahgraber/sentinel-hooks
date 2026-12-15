@@ -1,7 +1,7 @@
 # Sentinel
 
 Sentinel checks each command and file action that a coding agent proposes, and stops the riskiest ones before they run.
-It works in Claude Code, Codex, GitHub Copilot CLI, GitHub Copilot in VS Code, and Pi, and it applies the same policy in each.
+It works in Claude Code, Codex, GitHub Copilot CLI, GitHub Copilot in VS Code, Pi, and Google Antigravity, and it applies the same policy in each.
 
 An agent can make a mistake or follow harmful instructions (prompt injection) hidden in a file, web page, or tool output it reads.
 It can then run a command that damages your work or exposes private data.

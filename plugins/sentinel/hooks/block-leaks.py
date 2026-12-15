@@ -6,18 +6,21 @@
 """Block secret exfiltration and flag credential content (PreToolUse hook).
 
 This hook judges what a call carries and where it sends it. Which file paths
-are credentials is `block-sensitive-paths.py`'s judgment, made from the manifest.
+are credentials is `block-sensitive-paths.py`'s judgment, made from the manifest;
+this hook takes the manifest's trust-store declarations from it, so a network
+command may name a declared CA certificate bundle, such as `curl --cacert`.
 """
 
 import io
 import json
+import os
 import re
 import subprocess
 import sys
 from typing import NoReturn
 
 import bash_commands
-from guarded_paths import TOOL_VOCABULARY
+from guarded_paths import TOOL_VOCABULARY, Exceptions, expand, load_manifest, spellings
 from hook_response import UNKNOWN, Decision, invoking_agent, respond, supports_ask
 from json_records import parse_json
 
@@ -76,16 +79,65 @@ CREDENTIAL_FILE_PIPE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The boundaries are lookarounds, so a match consumes no delimiter a following path needs.
 CRED_PATH_IN_CMD_RE = re.compile(
-    r"(?:^|[\s=@\"'/])(?:"
+    r"(?:^|(?<=[\s=@\"'/]))(?:"
     r"\.env(?:\.[^\s\"']*)?|\.envrc|\.npmrc|\.netrc|\.pypirc|\.git-credentials"
     r"|id_(?:rsa|dsa|ecdsa|ed25519)[^\s\"']*"
-    r"|[^\s/\"']*\.(?:pem|key|p12|pfx|keystore|jks)"
+    r"|(?P<extension>[^\s/\"']*\.(?:pem|key|p12|pfx|keystore|jks))"
     r"|service-account[^\s\"']*\.json|credentials\.json"
-    r")(?:$|[\s\"';|&)])"
+    r")(?=$|[\s\"';|&)])"
     r"|[/~]\.(?:ssh|aws|kube|gnupg|azure)(?:[/\\]|\b)",
     re.IGNORECASE,
 )
+
+TRUST_STORE_SURFACE = "sensitive-path-trust-store"
+try:
+    TRUST_STORES = Exceptions.from_manifest(load_manifest())[TRUST_STORE_SURFACE]
+except Exception:  # noqa: BLE001 -- a manifest that fails to load or validate excuses no trust store
+    TRUST_STORES = None
+
+# The characters that end a word on each side.
+_TOKEN_START = frozenset(" \t\n\"'")
+_TOKEN_END = _TOKEN_START | frozenset(";|&)")
+# What comes before the path in `--cacert=<path>`, `f=@<path>`, `-d@<path>`, or `@<path>`:
+# text with no `/` up to the first `=` or `@`, then an `@`. A `/` before either means
+# the sign is part of the path, as in `/opt/homebrew/etc/openssl@3/cert.pem`.
+_PATH_PREFIX = re.compile(r"[^/=@]*[=@]@?")
+
+
+def _enclosing_token(command: str, match: re.Match) -> str:
+    """Return the whole path a match ends in: its word, without a leading assignment or `@`."""
+    start = match.start()
+    while start > 0 and command[start - 1] not in _TOKEN_START:
+        start -= 1
+    end = match.end()
+    while end < len(command) and command[end] not in _TOKEN_END:
+        end += 1
+    word = command[start:end]
+    prefix = _PATH_PREFIX.match(word)
+    return word[prefix.end() :] if prefix else word
+
+
+def _names_a_trust_store(command: str, match: re.Match, cwd: str | None) -> bool:
+    """Return whether a credential-path match is a file name in a path whose every spelling is a declared trust store.
+
+    A credential directory in the path is a match of its own, which no declaration excuses.
+    """
+    if TRUST_STORES is None or not match.group("extension"):
+        return False
+    path = expand(_enclosing_token(command, match))
+    if not os.path.isabs(path):
+        if not cwd:
+            return False
+        path = os.path.join(cwd, path)
+    return all(TRUST_STORES.matches_hop(expand(spelling)) for spelling in spellings(path))
+
+
+def names_a_credential_path(command: str, cwd: str | None) -> bool:
+    """Return whether the command names a likely credential file other than a declared trust store."""
+    return any(not _names_a_trust_store(command, match, cwd) for match in CRED_PATH_IN_CMD_RE.finditer(command))
+
 
 CREDENTIAL_STORE_RE = re.compile(
     r"\bsecurity\s+find-(?:generic|internet)-password\b"
@@ -303,7 +355,7 @@ def main() -> None:
         # Catch egress commands the pipe regex misses without matching `.ssh`
         # as a network tool.
         is_egress_exfil = bool(EGRESS_CMD_RE.search(command)) and not is_local
-        if is_egress_exfil and CRED_PATH_IN_CMD_RE.search(command):
+        if is_egress_exfil and names_a_credential_path(command, data.get("cwd") or None):
             block(
                 "Blocked: credential file referenced in a command with network egress.\n"
                 "This command names likely credentials or keys (.env, SSH keys, .aws, "
