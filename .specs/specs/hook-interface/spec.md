@@ -93,6 +93,24 @@ For any other tool, `Ask` degrades to `Block`.
 Where the surface has no interactive user, the platform itself treats the prompt as a denial, which is the degradation direction this requirement requires.
 Established by probe on VS Code 1.141.0 (2026-10-12), and on Copilot CLI 1.0.117 and VS Code 1.147.0 (2026-12-04), where a shell command's ask reached the user under allow-all approvals and the command did not run.
 
+Under Antigravity, every decision is exit 0 with one JSON object on stdout whose `decision` field carries it, and whose `reason` field carries the explanation:
+
+**Allow** — `"allow"`.
+The call goes on to Antigravity's other hooks and its own permission settings; the system SHALL NOT answer `"auto_approve"`, which would approve the call past those settings.
+
+**Warn** — degrades to `Allow`, so a hook reaches it with exit 0, as for every agent that cannot express `Warn`.
+
+**Block** — `"deny"`.
+
+**Ask** — `"force_ask"`, for the tools `[ask] antigravity` lists in `tool-vocabulary.toml`; for any other tool, `Ask` degrades to `Block`.
+Antigravity's `"ask"` is not emitted: a user's approval of one call for the session answers a later `"ask"` with no question, and `"force_ask"` puts each call to the user.
+
+Antigravity lets a call proceed when a hook exits with a status other than 0, gives no answer within its time limit, prints text that is not JSON, or prints a `decision` it does not know.
+So under Antigravity, a hook that reaches no decision for a call, because it cannot start, does not finish, or exits with a status other than 0 or 2, SHALL be encoded as `"deny"`, and the encoded answer SHALL reach Antigravity within the hook's time limit.
+A hook reaches every decision under Antigravity with exit 0 or 2, so any other status is a failure, not a `Warn`.
+The failed hook may have been the one that refuses the call, so the call is refused rather than put to the user, as Copilot and Pi refuse a call whose hook gave no answer.
+Established by probe on `agy` 1.5.28 (2026-12-10), where `"force_ask"` reached the user after a session-wide approval and in the `auto` mode, and refused the call with no user present.
+
 #### Scenario: WarnOnAgentThatSupportsIt
 
 - **GIVEN** a hook reaches a `Warn` decision
@@ -128,6 +146,36 @@ Established by probe on VS Code 1.141.0 (2026-10-12), and on Copilot CLI 1.0.117
 - **GIVEN** a hook reaches an `Ask` decision
 - **WHEN** the invoking agent parses the prompt encoding but lets the tool call proceed on it
 - **THEN** the refusal encoding is emitted instead, and the prompt JSON is never written
+
+#### Scenario: BlockUnderAntigravity
+
+- **GIVEN** a hook reaches `Block` on an Antigravity call
+- **WHEN** the decision is encoded
+- **THEN** Antigravity receives exit 0 with `"decision": "deny"` and the explanation, and the call does not run
+
+#### Scenario: AllowUnderAntigravity
+
+- **GIVEN** every hook reaches `Allow` on an Antigravity call that Antigravity's own permission settings put to the user
+- **WHEN** the decisions are encoded
+- **THEN** Antigravity receives `"decision": "allow"`, and the user is still asked
+
+#### Scenario: AskUnderAntigravityAfterASessionApproval
+
+- **GIVEN** the user approved an earlier write in this Antigravity session for the rest of the session
+- **WHEN** a hook reaches `Ask` on a later write
+- **THEN** the user is asked about the later write, and it runs only on the user's approval
+
+#### Scenario: NoDecisionUnderAntigravity
+
+- **GIVEN** a hook that cannot start, or does not finish, on an Antigravity call to a tool it judges
+- **WHEN** Antigravity waits for the answer
+- **THEN** Antigravity receives `"decision": "deny"` within the hook's time limit, and the call does not run
+
+#### Scenario: CrashUnderAntigravity
+
+- **GIVEN** a hook that ends with exit 1 from an error it did not handle, on an Antigravity call to a tool it judges, whether the tool reads or writes
+- **WHEN** Antigravity waits for the answer
+- **THEN** Antigravity receives `"decision": "deny"`, and the call does not run
 
 ### Requirement: AgentIdentification
 

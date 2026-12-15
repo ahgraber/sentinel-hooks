@@ -1,6 +1,6 @@
 # Change order
 
-Last reviewed: 2026-12-11 (`antigravity-support` proposed)
+Last reviewed: 2026-12-15 (`antigravity-support` archived)
 
 This file lists the active changes whose order matters, and why.
 Refer to a change by its directory name, never by its position in a list.
@@ -8,18 +8,17 @@ Update this file when a change is proposed, archived, or reordered.
 
 ## Sequence
 
-| Change                              | Starts after                                                   |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `program-semantics-table`           | (none)                                                         |
-| `antigravity-support`               | (none)                                                         |
-| `go-rewrite`                        | `program-semantics-table` synced, `antigravity-support` synced |
-| `recursive-credential-read-refusal` | `go-rewrite` synced                                            |
-| `script-content-judging`            | `go-rewrite` synced                                            |
-| `user-policy-widening`              | `go-rewrite` synced                                            |
-| `single-command-rule-engine`        | `go-rewrite` synced                                            |
-| `windows-support`                   | `go-rewrite` synced                                            |
-| `codex-session-start-errors`        | `go-rewrite` synced                                            |
-| `pi-subagent-enforcement`           | `go-rewrite` synced                                            |
+| Change                              | Starts after                     |
+| ----------------------------------- | -------------------------------- |
+| `program-semantics-table`           | (none)                           |
+| `go-rewrite`                        | `program-semantics-table` synced |
+| `recursive-credential-read-refusal` | `go-rewrite` synced              |
+| `script-content-judging`            | `go-rewrite` synced              |
+| `user-policy-widening`              | `go-rewrite` synced              |
+| `single-command-rule-engine`        | `go-rewrite` synced              |
+| `windows-support`                   | `go-rewrite` synced              |
+| `codex-session-start-errors`        | `go-rewrite` synced              |
+| `pi-subagent-enforcement`           | `go-rewrite` synced              |
 
 ## Rationale
 
@@ -27,8 +26,6 @@ Update this file when a change is proposed, archived, or reordered.
 
 - **After `program-semantics-table` (capability):** the Go program reads the catalog, the admitted-reads list, and the verdict cases that `program-semantics-table` produces, and ports its argument walker.
   The verdicts recorded for that change are the reference the Go program is held to.
-- **After `antigravity-support` (rework):** the user decided on 2026-12-10 that `antigravity-support` is applied in Python first and that `go-rewrite` covers Antigravity.
-  The Go program ports the Antigravity adapter with the others; in the other order `go-rewrite` removes the hooks that adapter calls.
 - `go-rewrite` also needs the protection `path-directory-guarding` gives a user-owned directory on `PATH`, for the directory that holds the installed program.
   Whether `path-directory-guarding` lands first or becomes part of `go-rewrite` is an open question in the `go-rewrite` proposal, so no gate is recorded.
 
