@@ -128,7 +128,7 @@ main() {
   git add -- "${files[@]}" "${changelog}"
   git commit -m "chore(release): ${component} v${version}"
   git tag -a "${prefix}${version}" -m "${prefix}${version}"
-  echo "Created ${prefix}${version}. Push with: git push origin HEAD ${prefix}${version}"
+  echo "Created ${prefix}${version}. Push with: git push --atomic origin HEAD ${prefix}${version}"
 }
 
 main "$@"
