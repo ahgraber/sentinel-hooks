@@ -6,7 +6,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 
 usage() {
   cat << 'USAGE'
-Usage: apps-test.sh <shared|claude|codex|copilot|pi>
+Usage: apps-test.sh <shared|claude|codex|copilot|pi|antigravity>
 
 Run one agent app configuration test suite.
 
@@ -15,6 +15,7 @@ Targets:
   claude   Run the Claude hook tests
   codex    Run the Codex hook tests
   copilot  Run the Copilot hook-adapter tests
+  antigravity  Run the Antigravity hook-adapter tests
   pi       Run the Pi hook dispatcher, registration, and hooks-extension tests
 USAGE
 }
@@ -51,7 +52,7 @@ main() {
   cd "${REPO_ROOT}"
 
   case "${1}" in
-    shared | claude | codex | copilot)
+    shared | claude | codex | copilot | antigravity)
       require_cmd uv
       run_python_suite "${1}"
       ;;

@@ -93,6 +93,13 @@ SENTINEL_OFF = {
     ),
     "codex": ("home/.codex/config.toml", '[plugins."sentinel@sentinel-hooks"]\nenabled = false\n', "Codex"),
     "codex-default": ("home/.codex/config.toml", "[plugins._default]\nenabled = false\n", "Codex"),
+    "antigravity": ("home/.gemini/config/config.json", '{"plugins": {"sentinel": {"enabled": false}}}', "Antigravity"),
+    "antigravity-project-exclude": ("project/.agents/plugins.json", '{"exclude": ["sentinel"]}', "Antigravity"),
+    "antigravity-exclude-by-path": (
+        "home/.gemini/config/plugins.json",
+        '{"exclude": ["config/plugins/sentinel/"]}',
+        "Antigravity",
+    ),
     "pi-excluded": (
         "home/.pi/agent/settings.json",
         '{"packages": [{"source": "git:github.com/ahgraber/sentinel-hooks", "extensions": ["-extensions/pi/index.ts"]}]}',
@@ -160,6 +167,18 @@ STAYS_ON = {
     "pi-another-package-filtered": (
         "home/.pi/agent/settings.json",
         '{"packages": [{"source": "npm:pi-subagents", "extensions": []}]}',
+    ),
+    "antigravity-another-plugin-off": (
+        "home/.gemini/config/config.json",
+        '{"plugins": {"other": {"enabled": false}, "sentinel": {"enabled": true}}}',
+    ),
+    "antigravity-another-plugin-excluded": (
+        "project/.agents/plugins.json",
+        '{"exclude": ["sentinel-extra", "/tinel", "other/sentinel"]}',
+    ),
+    "antigravity-project-file-cannot-switch-a-plugin-off": (
+        "project/.agents/plugins.json",
+        '{"plugins": {"sentinel": {"enabled": false}}}',
     ),
     "vscode-workspace-cannot-set-an-application-setting": (
         "project/.vscode/settings.json",
@@ -513,6 +532,10 @@ FLOOR_DEFECTS = {
     "an-unset-whose-user-file-is-not-under-home": (
         lambda h: [file.update(path="/etc/copilot.json") for file in h["copilot"]["files"] if file["scope"] == "user"],
         "no `user` settings file under `{agent}`",
+    ),
+    "an-exclusion-with-no-directory": (
+        lambda h: h["antigravity"]["values"][1].pop("directory"),
+        "has no `directory`",
     ),
     "unknown-evidence": (lambda h: h["claude"]["values"][0].update(evidence="guess"), "unknown evidence `guess`"),
     "an-unknown-format": (lambda h: h["claude"].update(format="yaml"), "unknown format `yaml`"),

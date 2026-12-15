@@ -253,11 +253,29 @@ def _is_sentinel_package(source: str, settings_directory: Path, context: _Contex
     return isinstance(manifest, dict) and manifest.get("name") == context.package
 
 
+def _excluded_plugin(value: dict, layers: list[_SettingsFile], context: _Context) -> Iterator[_Found]:
+    """Yield each exclusion list entry that names Sentinel's plugin folder.
+
+    An entry without `/` names a folder by its name. An entry with `/` matches the
+    end of the folder's path, with any trailing `/` ignored.
+    """
+    folder = str(Path(expand_user(value["directory"], str(context.home))) / context.plugin)
+    for file in layers:
+        entries = _lookup(file.data, value["key"])
+        for entry in entries if isinstance(entries, list) else ():
+            if not isinstance(entry, str):
+                continue
+            suffix = entry.rstrip("/")
+            if entry == context.plugin or ("/" in entry and suffix and folder.endswith(suffix)):
+                yield file.path, value["key"], json.dumps(entry)
+
+
 _KINDS = {
     "setting": _setting,
     "plugin-entry": _plugin_entry,
     "codex-hook-state": _codex_hook_state,
     "pi-package-filter": _pi_package_filter,
+    "excluded-plugin": _excluded_plugin,
 }
 
 
@@ -272,6 +290,7 @@ _KIND_FIELDS = {
     "plugin-entry": {"field": str, "default-entry": str},
     "codex-hook-state": {},
     "pi-package-filter": {},
+    "excluded-plugin": {"directory": str},
 }
 
 
@@ -316,6 +335,8 @@ def _check_value(where: str, value: object) -> None:
             _check_member(where, field, scope, _SCOPES)
     if kind == "setting" and "is" not in value:
         raise FloorError(f"{where} has no `is` list")
+    if kind == "excluded-plugin" and "directory" not in value:
+        raise FloorError(f"{where} has no `directory`")
     if "unset-unless" in value and not value.get("unset"):
         raise FloorError(f"{where} has `unset-unless` without `unset`")
     if value.get("unset") and "set-to" not in value:

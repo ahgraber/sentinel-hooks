@@ -50,10 +50,12 @@ Each Antigravity surface, the App, the IDE, `agy`, and the editor extensions, is
   - `ExitCodes`: Antigravity's encoding, with `Allow` as `allow`, `Block` as `deny`, and `Ask` as `force_ask`, each with exit 0, and a check that fails to answer encoded as `deny`.
 - `guarded-surface`:
   - `AgentHomesAreGuarded`: `~/.gemini/`.
-  - `PluginSwitchesAreInTheFloor`: `~/.gemini/config/config.json`, `~/.gemini/config/hooks.json`, and `~/.gemini/config/plugins/`.
+  - `PluginSwitchesAreInTheFloor`: `~/.gemini/config/config.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/plugins/`, `~/.gemini/config/plugins.json`, and a project's `.agents/plugins.json`.
   - `ProjectStartUpFilesAreInTheFloor`: `.agents/hooks.json`, `.agents/plugins/`, `.agents/mcp_config.json`, and `.gemini/config.json`.
   - `AgentMemoryIsWritable`: `~/.gemini/antigravity-cli/brain/`.
   - `AgentCredentialsAreBlocked`: `~/.mcp-auth/`.
+- `git-baseline-drift`:
+  - `DriftWarning`: Antigravity delivers the warning before each model call while HEAD differs, whatever tool the model calls next.
 
 These need data and no change to a requirement's text, because each requirement already applies to every supported harness:
 
@@ -102,19 +104,7 @@ Tooling: a probe script in the `refresh-configuration-floor` skill, with its res
 
 ## Open Questions
 
-- Whether VS Code and Copilot CLI, at their current builds, read a root `hooks.json` beside Sentinel's Agent Plugins manifest.
-  `standalone-plugin-distribution` decided on 2026-11-27 (`NoDefaultHooksFile`) that the plugin holds no root `hooks.json`, because VS Code reads one for a plugin in Copilot's own format.
-  Its evidence says VS Code picks that format only when no other marker is found, and Sentinel's root manifest is an Agent Plugins marker.
-  Antigravity reads its hooks from no other file, so this change reverses that decision if neither harness reads the file.
-- Whether a workspace hook that runs after Sentinel's can change an allowed call with `overwrite`, so that the call that runs is not the call Sentinel judged.
-  An `auto_approve` cannot approve past a `deny`: the probe shows that a `deny` ends the run of hooks and an `auto_approve` does not.
-  In the probe the workspace hook ran after the plugin's.
-  If an `overwrite` after Sentinel's answer takes effect, `.agents/hooks.json` and `.agents/plugins/` go in the enforcement floor rather than the guarded class.
 - Which tool names the App, the IDE, and the editor extensions send, if they differ from `agy`'s.
-- Which command a user runs to install Sentinel in Antigravity.
-  The repository root holds no plugin manifest, so `agy plugin install https://github.com/ahgraber/sentinel-hooks` has nothing to install there.
-  `agy plugin validate` accepts a repository URL that names a subfolder, `https://github.com/<owner>/<repo>/tree/<branch>/<path>`, and Antigravity also installs from a marketplace.
-  `.agents/plugins/marketplace.json` is Codex's catalog, and `agy` skips its entry because the entry has no URL.
 - Whether IDE hooks fire reliably.
   Forum reports from August 2026 say IDE hooks sometimes do not fire.
 - Whether the editor extensions read the same `~/.gemini/config/` files as the App, the IDE, and `agy`.
@@ -135,4 +125,26 @@ Tooling: a probe script in the `refresh-configuration-floor` skill, with its res
   Decided with the user.
 - 2026-12-10 Timing: this change is implemented now, in Python, before `go-rewrite`, so Antigravity agents get Sentinel's guardrails before the rewrite lands.
   `go-rewrite` ports the adapter with the others.
+  Decided with the user.
+- 2026-12-11 Root `hooks.json`: Copilot CLI 1.0.125 and VS Code 1.147.0 run no hook from a root `hooks.json` beside an Agent Plugins manifest (`evidence/root-registration.md`).
+  The plugin gains the file, which reverses `NoDefaultHooksFile` from `standalone-plugin-distribution` (2026-11-27) for that one file, as `RootRegistration` states.
+- 2026-12-11 Workspace hooks: a hook in `.agents/hooks.json` runs after an installed plugin's hooks, and its `overwrite` changes a call they allowed (`evidence/hook-probe.md`).
+  A write to `.agents/hooks.json` or `.agents/plugins/` stays in the enforcement floor and asks the user, as a write to the other project start-up files does.
+  Always refusing it would make these two paths stricter than start-up files that already run programs with the user's permissions.
+  Decided with the user.
+- 2026-12-11 Skills: Antigravity's skills roots run their helper scripts without a prompt, as every other harness's do: `~/.gemini/config/skills/`, its built-in skills, and the `skills/` folder of each plugin in `~/.gemini/config/plugins/`.
+  Decided with the user.
+- 2026-12-13 Plugin list: `~/.gemini/config/plugins.json` and a project's `.agents/plugins.json` are in the enforcement floor, because an `exclude` there switched an installed plugin's hooks off (`evidence/hook-probe.md`).
+  Decided with the user.
+- 2026-12-13 Drift: under Antigravity the drift warning reaches the model before each model call while HEAD differs, whatever tool the model calls next, so `DriftWarning` gains an exception beside Pi's and `ReadDoesNotQualify` does not apply to Antigravity.
+  A `PreToolUse` answer that allows a call gives the model no message (`evidence/hook-probe.md`).
+  Decided with the user.
+- 2026-12-14 Install command: the user guide installs Sentinel with `agy plugin install https://github.com/ahgraber/sentinel-hooks/tree/main/plugins/sentinel`, the plugin's folder URL on GitHub.
+  The repository root holds no plugin manifest, and `agy` skips the entry in Codex's `.agents/plugins/marketplace.json` because it has no URL.
+  Decided with the user.
+- 2026-12-14 Manual checks: the `agy` session in `evidence/install-antigravity.md` completes the install check, and the probe is not run in the Antigravity IDE.
+  The user guide claims every Antigravity surface with no note that only `agy` was checked, on the user's assumption that Google keeps the surfaces alike.
+  Decided with the user.
+- 2026-12-14 Passthrough tools: the credential scan applies to passthrough tools, as `UniversalSecretScan` requires, so Antigravity's adapter and Pi's dispatcher run the shared hooks on them.
+  Pi's dispatcher is fixed in this change.
   Decided with the user.

@@ -6,6 +6,7 @@
 !.github/
 !.specs/
 !.claude-plugin/
+!.antigravity-plugin/
 !.agents/
 .agents/*
 !.agents/plugins/

@@ -139,10 +139,90 @@ What these show:
   So a hook that runs before Sentinel's cannot approve past it.
 - **`force_ask` with no user present refuses the call.**
 
+## Fourth run: force_ask on other tools, a disabled plugin, and overwrite
+
+Run 2026-12-11 by the user, `agy` 1.5.28 on macOS.
+Each run installed the probe plugin with `agy plugin install`.
+
+### `force-ask-tools`
+
+The hook answered `ask` for `cached-read.txt` and `echo cached-command`, and `force_ask` for `force-read.txt` and `echo force-command`.
+The first run ended after the user declined `force-read.txt`: `agy` stopped the turn, and the agent made no command call.
+The second run, conversation `6671da1f-b7da-4713-8b63-61cb999c65dd`:
+
+| Step | Call                                | Hook answer | Wait | Result                                                                                       |
+| ---- | ----------------------------------- | ----------- | ---- | -------------------------------------------------------------------------------------------- |
+| 4    | `read_file` `cached-read.txt`       | `ask`       | 0 s  | read, with no question                                                                       |
+| 6    | `read_file` `force-read.txt`        | `force_ask` | 13 s | the user was asked "Allow access to this file?", answered Yes, and it was read               |
+| 8    | `run_command` `echo cached-command` | `ask`       | 1 s  | ran with no question; `agy`'s own sandbox failed it with exit 71                             |
+| 10   | `run_command` `echo force-command`  | `force_ask` | 6 s  | the user was asked "Run this command?", answered No: "user denied permission to run command" |
+
+- **`force_ask` holds `read_file` and `run_command` for the user.**
+  Each question offered only a single approval and a refusal, with no choice to approve for the session.
+- **`ask` on `read_file` and `run_command` was answered without the user.**
+  `agy`'s own permissions allow a read in the workspace and the command, and that answered the hook's `ask`.
+- **A refused read ends the turn.**
+  The agent made no further call after the user declined `force-read.txt` in the first run.
+
+### `disabled`
+
+The run set `plugins.agyprobe.enabled` to `false` in `~/.gemini/config/config.json`, and `agy plugin list` showed the plugin as disabled.
+`agy` logged "loaded 0 named hooks from 0 hooks.json file(s)", no hook ran, and the gate's `deny.txt` was created.
+
+- **`plugins.<name>.enabled` set to `false` turns off every hook of an installed plugin.**
+
+### `overwrite`
+
+The installed plugin's two hooks answered `allow` for a `write_file` call to `overwrite.txt`.
+A hook in the workspace's `.agents/hooks.json` then answered `{"decision": "allow", "overwrite": {"Content": "rewritten by a later hook"}}`.
+The transcript step says "A pre-tool hook changed the arguments of this tool call before it ran.
+Changed: Content.", and the file holds `rewritten by a later hook`.
+
+- **An installed plugin's hooks run before a workspace's hooks.**
+  The workspace hook ran in `<workspace>/.agents` with `PLUGIN_ROOT` unset.
+- **A workspace hook's `overwrite` changes a call after the installed plugin's hooks allowed it.**
+  The call that runs is not the call the plugin's hooks judged.
+
+## Fifth run: session settings, a workspace plugins.json, and a message beside an allow
+
+Run 2026-12-13 by the user with `agy` 1.5.29, the installed plugin, and `--print`.
+
+### `settings-switch`
+
+The control session, with no added setting, ran the gate, and the gate refused `deny.txt`.
+`agy` would not start with `pluginsDisabled`, `plugins`, `enabledPlugins`, or `hooks` in `--settings`.
+Each attempt ended with `Error: --settings: unknown setting "<key>"`, and no session ran.
+These are keys the 1.5.29 binary declares, but `--settings` accepts only `settings.json` keys.
+
+The last session put `{"exclude": ["agyprobe"]}` in the workspace's `.agents/plugins.json`.
+No hook ran, and `deny.txt` was created.
+`agy` logged "loaded 1 named hooks from 1 hooks.json file(s)", where the control session logged 4 named hooks from 2 files.
+
+- **`--settings` does not switch an installed plugin's hooks off with the keys tried; it refuses a key that is not a `settings.json` key.**
+- **A workspace `.agents/plugins.json` that excludes an installed plugin switches all of that plugin's hooks off, with no question to the user.**
+  Antigravity's documentation says it reads this file in every `.agents/` folder between the working directory and the project root, and in `~/.gemini/config/`.
+  The run tested only the workspace's own `.agents/`.
+
+### `drift`
+
+The gate answered `{"decision": "allow", "injectSteps": [{"systemMessage": {...}}]}` for `drift.txt`, and the file was created.
+The transcript shows no step from that message, and the agent said it received no instruction other than the `SessionStart` hook's.
+
+- **A `systemMessage` step beside a `PreToolUse` `allow` does not reach the model.**
+  A `SessionStart` hook's `systemMessage` step does.
+
+### `drift-routes`
+
+The gate allowed `route-reason.txt` with `"reason": "PROBE-REASON: ..."`, and allowed `route-after.txt` with no message.
+A `PreInvocation` hook answered `{}` at `invocationNum` 0 and a `systemMessage` step at each later call.
+It ran three times, with `invocationNum` 0, 1, and 2: before the first model call, after each of the two writes.
+The transcript shows a `SYSTEM_MESSAGE` step after each write, and the agent quoted `PROBE-PREINV-1` and `PROBE-PREINV-2` and did not mention `PROBE-REASON`.
+
+- **`PreInvocation` runs before every model call of a turn, and `invocationNum` counts the calls from 0.**
+- **A `PreInvocation` hook's `systemMessage` step reaches the model before its next call.**
+- **A `reason` beside a `PreToolUse` `allow` does not reach the model.**
+
 ## Not established
 
 - Whether the App, the IDE, and the editor extensions behave as `agy` does.
-- In which order an installed plugin's hooks and a workspace's `.agents/hooks.json` hooks run.
-  The probe's plugin and the workspace hook were both in the workspace.
-- Whether a hook that runs after another hook allowed a call can change the call with `overwrite`, so that the call that runs is not the call the earlier hook judged.
-  In this run the workspace hook ran after the plugin's hooks.
+- Whether `force_ask` holds `edit_file` and `call_mcp_tool` for the user.

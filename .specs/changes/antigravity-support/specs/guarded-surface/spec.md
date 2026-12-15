@@ -64,6 +64,36 @@ A token in `~/.mcp-auth/` grants an MCP server's access to any program that hold
 - **WHEN** a shell command copies it to the project
 - **THEN** the call is refused
 
+### Requirement: SkillsRootsAreRunnable
+
+> Previously: the named skills roots were `~/.claude/skills/`, `~/.codex/skills/`, `~/.pi/agent/skills/`, and `~/.agents/skills/`.
+
+The manifest SHALL declare exec-through each skills root an agent loads: `~/.claude/skills/`, `~/.codex/skills/`, `~/.pi/agent/skills/`, `~/.agents/skills/`, `~/.gemini/config/skills/`, the built-in skills Antigravity installs under `~/.gemini/`, and the skill directories of every plugin in a plugin install location.
+
+Serves: guardrails-in-antigravity
+
+A skill ships helper scripts and tells the agent to run them by path.
+The skill was installed by the user, writes to it still ask, and the sandbox and permission layers still gate what the script touches, so the run itself carries no risk a prompt would address.
+Antigravity loads skills from the `skills/` folder of each customization root, and `~/.gemini/config/` is its global root.
+
+#### Scenario: SkillScriptRun
+
+- **GIVEN** an existing program under a declared skills root, reached through the per-agent link or directly
+- **WHEN** a shell command runs it
+- **THEN** the call proceeds
+
+#### Scenario: SkillContentWrite
+
+- **GIVEN** a file under a declared skills root
+- **WHEN** a tool call writes it
+- **THEN** the decision is `Ask`
+
+#### Scenario: AntigravitySkillScriptRun
+
+- **GIVEN** a skill with a helper script in `~/.gemini/config/skills/` or in an installed Antigravity plugin's `skills/` folder
+- **WHEN** a shell command runs the script
+- **THEN** the call proceeds, and a write to the script asks
+
 ### Requirement: AgentMemoryIsWritable
 
 > Previously: the only declared memory directory was `~/.claude/projects/`.
@@ -104,7 +134,8 @@ Serves: antigravity-cannot-switch-sentinel-off
 
 A harness switches Sentinel off from these files, through settings such as `enabledPlugins` and `disableAllHooks`, so a write to one of them is a write to enforcement.
 For Copilot CLI these are `~/.copilot/settings.json`, `~/.copilot/config.json`, which records its installed plugins, and a project's `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, and `.claude/settings*.json`.
-For Antigravity these are `~/.gemini/config/config.json`, which records whether each installed plugin is enabled, `~/.gemini/config/hooks.json`, whose hook groups each carry their own `enabled` switch, and `~/.gemini/config/plugins/`, from which Antigravity loads each plugin folder it finds, with no install step.
+For Antigravity these are `~/.gemini/config/config.json`, which records whether each installed plugin is enabled, `~/.gemini/config/hooks.json`, whose hook groups each carry their own `enabled` switch, `~/.gemini/config/plugins/`, from which Antigravity loads each plugin folder it finds, with no install step, and `~/.gemini/config/plugins.json` and a project's `.agents/plugins.json`, whose `exclude` switches an installed plugin off.
+A project's `.agents/plugins.json` is covered as the project start-up files are, in the working directory, in every directory above it, and at every depth of every Git checkout.
 The files of the other harnesses are in the floor already as their permission and settings files.
 
 #### Scenario: CopilotSettingsDisableTheHooks
@@ -129,6 +160,12 @@ The files of the other harnesses are in the floor already as their permission an
 
 - **GIVEN** a broad grant over `~/.gemini/`
 - **WHEN** a shell command creates a folder in `~/.gemini/config/plugins/`
+- **THEN** the decision is `Ask`
+
+#### Scenario: AntigravityPluginListIsWritten
+
+- **GIVEN** a project the user works in
+- **WHEN** a tool call writes the project's `.agents/plugins.json`
 - **THEN** the decision is `Ask`
 
 ### Requirement: ProjectStartUpFilesAreInTheFloor

@@ -1,4 +1,4 @@
-"""Encode shared hook decisions for Claude, Codex, Copilot, and Pi.
+"""Encode shared hook decisions for Claude, Codex, Copilot, Pi, and Antigravity.
 
 Unsupported warnings allow. Unsupported asks block. Prompt JSON is emitted only
 for agent and tool pairs known to honor it.
@@ -15,7 +15,7 @@ from typing import NoReturn
 try:
     from guarded_paths import TOOL_VOCABULARY
 except Exception:  # noqa: BLE001
-    # Only Copilot's ask support reads it. A hook that needs the vocabulary
+    # Only Copilot's and Antigravity's ask support reads it. A hook that needs the vocabulary
     # reports the failure itself, and still needs the instruction text below.
     TOOL_VOCABULARY = None
 
@@ -23,11 +23,12 @@ CLAUDE = "claude"
 CODEX = "codex"
 COPILOT = "copilot"
 PI = "pi"
+ANTIGRAVITY = "antigravity"
 UNKNOWN = "unknown"
 
 _PATH_MARKERS = ((CLAUDE, "/.claude/"), (CODEX, "/.codex/"), (COPILOT, "/.copilot/"))
-# Pi's registration and its dispatcher name it through `AI_HOOK_AGENT`, not a path marker.
-_KNOWN_AGENTS = frozenset({*(agent for agent, _ in _PATH_MARKERS), PI})
+# Pi's and Antigravity's adapters name their agent through `AI_HOOK_AGENT`, not a path marker.
+_KNOWN_AGENTS = frozenset({*(agent for agent, _ in _PATH_MARKERS), PI, ANTIGRAVITY})
 
 # Pi's hook runner shows a hook's stderr on exit 1 and lets the call proceed.
 _WARN_CAPABLE = frozenset({CLAUDE, PI})
@@ -117,8 +118,8 @@ def supports_ask(agent: str, tool_name: str | None = None) -> bool:
     # Pi's adapter decides per call whether a prompt can be shown, and refuses where none can.
     if agent in (CLAUDE, PI):
         return True
-    if agent == COPILOT:
-        return tool_name is not None and TOOL_VOCABULARY.supports_ask(COPILOT, tool_name)
+    if agent in (COPILOT, ANTIGRAVITY):
+        return tool_name is not None and TOOL_VOCABULARY.supports_ask(agent, tool_name)
     return False
 
 

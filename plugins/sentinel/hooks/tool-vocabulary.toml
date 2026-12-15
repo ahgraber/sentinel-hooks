@@ -9,6 +9,7 @@ shell = ["Bash"]
 file = ["Read", "Write", "Edit"]
 
 [ask]
+antigravity = ["Bash", "Read", "Write"]
 copilot = ["Bash", "Write", "Edit", "apply_patch"]
 
 [mappings.claude]
@@ -59,8 +60,16 @@ edit = "Edit"
 # The dispatcher turns its `path` into the `file_path` a Read is judged by.
 grep = "Read"
 
+# Read from the tool calls `agy` 1.5.28 sent to a hook. The names in Google's hook
+# documentation, such as `write_to_file` and `view_file`, did not appear.
+[mappings.antigravity]
+run_command = "Bash"
+read_file = "Read"
+write_file = "Write"
+edit_file = "Edit"
+
 # Tools each harness emits that no hook checks. A name in neither a mapping nor
-# this table is refused: by the adapter for Copilot and Pi, and by
+# this table is refused: by the adapter for Copilot, Pi, and Antigravity, and by
 # `refuse-unlisted-tools.py` for Claude Code and Codex, which have no adapter. A
 # `tool` may be an `fnmatch` pattern, which also admits every later tool it matches.
 # Claude Code's hooks receive its own spellings, so a Claude tool the hooks cannot
@@ -684,6 +693,33 @@ reason = "manages running subagents; none starts while `subagent` is refused"
 tool = "structured_output"
 reason = "returns a subagent's structured result"
 
+[passthrough.antigravity]
+source = "agy 1.5.28"
+
+[[passthrough.antigravity.tools]]
+tool = "call_mcp_tool"
+reason = "every MCP tool, which Antigravity sends through this one tool with the server and tool named in its arguments"
+
+[[passthrough.antigravity.tools]]
+tool = "invoke_subagent"
+reason = "starts a subagent whose own tool calls reach the hooks"
+
+[[passthrough.antigravity.tools]]
+tool = "send_message"
+reason = "sends a message between the agent and its subagents"
+
+[[passthrough.antigravity.tools]]
+tool = "manage_subagents"
+reason = "lists or stops subagents"
+
+[[passthrough.antigravity.tools]]
+tool = "define_subagent"
+reason = "defines a subagent for the session, saved only in the conversation's transcript; the subagent's own tool calls reach the hooks"
+
+[[passthrough.antigravity.tools]]
+tool = "generate_image"
+reason = "generates an image from a prompt into the conversation's folder under `~/.gemini/antigravity-cli/brain/`"
+
 [refused.claude]
 
 [[refused.claude.tools]]
@@ -848,3 +884,18 @@ value-switches = {}
 switch-variables = []
 # `pi list` prints the same with `PI_CODING_AGENT_DIR` unset and set to `~/.pi/agent` (probe, Pi 1.4.0, 2026-11-29).
 location-variables = { PI_CODING_AGENT_DIR = "~/.pi/agent", HOME = "", XDG_CONFIG_HOME = "~/.config" }
+
+[harness-commands.antigravity]
+source = "`agy --help` and `agy plugin --help`, agy 1.5.28"
+checked = 2026-12-11
+program = "agy"
+aliases = { plugins = "plugin" }
+# `plugin disable` sets the plugin's `enabled` to false in `~/.gemini/config/config.json`, and then none of its hooks run (probe, 2026-12-11).
+maintenance = ["plugin disable", "plugin uninstall"]
+# `--settings` takes only `settings.json` keys, and `agy` refuses to start with `pluginsDisabled`, `plugins`,
+# `enabledPlugins`, or `hooks` there (probe, agy 1.5.29, 2026-12-13).
+switches = []
+value-switches = {}
+switch-variables = []
+# `agy plugin install` and `agy plugin list` use `$HOME/.gemini/config/`, and ignore `ANTIGRAVITY_CONFIG_REL_DIR` (probe, agy 1.5.28, 2026-12-11).
+location-variables = { HOME = "", XDG_CONFIG_HOME = "~/.config" }

@@ -41,6 +41,8 @@ Status: decided by the user, 2026-12-11.
 
 **Chosen:** move the hook-running, decoding, and combining code of `harnesses/pi/hook-dispatch.py` into `plugins/sentinel/hooks/hook_dispatch.py`.
 `hook-dispatch.py` keeps Pi's mapping and output, and the Antigravity adapter keeps Antigravity's.
+The module takes an `exit_one` parameter that states how a hook's exit 1 is read: `"warn"`, the default, which allows the call with a notice, or `"failure"`, which refuses it as a crash does.
+The parameter names the rule, not a harness: Pi keeps the default, and the Antigravity adapter passes `"failure"`, because Antigravity receives a `Warn` as exit 0.
 
 **Rationale:** the Antigravity adapter needs the same decoding and combining, including the rule that a crash refuses.
 Two copies drift, and a fix to one misses the other.
@@ -62,8 +64,8 @@ The blast radius is Pi's dispatcher and its tests; the module needs a mechanism-
 | any other status, other output, a crash, no answer | none     | `{"decision": "deny", "reason"}`      |
 
 `Ask` is honored for the tools `[ask] antigravity` lists in `tool-vocabulary.toml`.
-The list starts as `["Write"]`, the one tool the probe showed holding a `force_ask`; `hook_response.py` encodes `Ask` as a refusal for every other tool until a probe adds it.
-Antigravity is not added to `_WARN_CAPABLE`, so a `Warn` reaches the adapter as exit 0.
+The list is `["Bash", "Read", "Write"]`, the tools the probes showed holding a `force_ask` for the user (`evidence/hook-probe.md`); `hook_response.py` encodes `Ask` as a refusal for every other tool until a probe adds it.
+Antigravity is not added to `_WARN_CAPABLE`, so a `Warn` reaches the adapter as exit 0, and a hook that exits 1 has failed.
 The adapter never writes `auto_approve`.
 
 **Rationale:** the shared hooks already encode per agent and per tool; adding Antigravity as an agent keeps one encoding rule in `hook_response.py`.
@@ -77,10 +79,13 @@ Every status but 0 and 2 is a failure under Antigravity, so a refusal is the onl
 ### Decision: AnswerWithinTheHookTimeout
 
 **Chosen:** the registration gives each command a 30-second `timeout`.
-The adapter sets a 25-second deadline when it starts, through `signal.alarm`, and writes `deny` when the deadline passes; each shell hook it runs gets the time that remains as its subprocess timeout.
+The adapter sets a 25-second deadline when it starts, through a `SIGALRM` timer, and writes `deny` when the deadline passes; each shell hook it runs gets the time that remains as its subprocess timeout.
+`SENTINEL_HOOK_DEADLINE_SECONDS` can shorten the deadline, which the tests use, and cannot lengthen it.
+The timer writes its answer straight to file descriptor 1 and ends the process, because a hook running in the process redirects `sys.stdout`.
 
 **Rationale:** Antigravity lets the call proceed when a hook gives no answer in time, so the adapter must answer first.
 The shared hooks run in the adapter's process, and only a signal interrupts one that hangs.
+A variable that could lengthen the deadline past the registration's time limit would let a hanging hook's call proceed.
 
 **Alternatives considered:**
 
@@ -88,10 +93,23 @@ The shared hooks run in the adapter's process, and only a signal interrupts one 
 
 ### Decision: PayloadNormalization
 
-**Chosen:** the adapter builds the payload the shared hooks read: `tool_name` from the vocabulary mapping of `toolCall.name`; `tool_input.command` from `CommandLine`; `tool_input.file_path` from `Path`, resolved against `cwd` when relative; `tool_input.content` from `Content`; `session_id` from `conversationId`; `cwd` and `hook_event_name` copied.
+**Chosen:** the adapter builds the payload the shared hooks read: `tool_name` from the vocabulary mapping of `toolCall.name`; `tool_input.command` from `CommandLine`; `tool_input.file_path` from `Path`, resolved against `cwd` when relative; `tool_input.content` from `Content`; `tool_input.old_string` and `tool_input.new_string` from `edit_file`'s `Target` and `Replacement`; `session_id` from `conversationId`; `cwd` and `hook_event_name` copied.
+The other arguments stay in `tool_input`, as Copilot's adapter keeps them, so a hook that scans the whole call still sees them.
 A tool name the vocabulary neither maps nor lists as passthrough is refused in the adapter, with the stop instruction, as Copilot's and Pi's adapters do; `refuse-unlisted-tools.py` is not run.
+A payload that does not parse reaches every hook as it came (`cross-agent-capability-parity` `PayloadThatDoesNotParseReachesTheHook`); `block-destructive-ops.py` refuses it, so the combined answer is `deny`.
 
 **Rationale:** the shared hooks read Claude Code's field names, and `cross-agent-capability-parity` `AdapterNormalizationIsTotal` puts the refusal of an unmapped tool in the adapter.
+
+### Decision: PassthroughToolsAreScanned
+
+**Chosen:** Antigravity's adapter and Pi's dispatcher run the shared Python hooks on a passthrough tool, under the harness's own name for it, with its arguments as `tool_input`.
+The hooks that judge by tool name allow it, and `block-leaks.py` scans its arguments, as it does for Claude Code, which runs every hook on every tool, and for Copilot, whose adapter passes a passthrough tool to the hooks unchanged.
+No shell hook runs, because each judges only the shell tools.
+Under Antigravity the scan's `Ask` on a passthrough tool is a refusal, because `[ask] antigravity` holds no passthrough tool.
+
+**Rationale:** `secret-access-blocking` `UniversalSecretScan` applies to every tool call, and an MCP call is where a credential leaves the machine.
+**Rejected:** narrowing `UniversalSecretScan` to exclude passthrough tools, which would keep the harnesses judging the same call differently.
+The user chose to scan passthrough tools, and to fix Pi in this change, on 2026-12-14.
 
 ### Decision: ToolNamesFromCapture
 
@@ -118,30 +136,70 @@ A relative command works on every `agy` build, where `${PLUGIN_ROOT}` does not.
 ### Decision: SessionEvents
 
 **Chosen:** `SessionStart` runs `session-tool-checks.sh`; the adapter sends its report as an `errorMessage` step, which the user sees, and as a `systemMessage` step, which tells the model to relay it.
-`PreInvocation`, which runs before each prompt, runs `git-baseline.sh init`.
+`PreInvocation` runs before every model call of a turn, and its `invocationNum` counts them from 0.
+At 0 it runs `git-baseline.sh init`; after that it runs `git-baseline.sh check`, as `DriftWarningBeforeEachModelCall` describes.
 `PostToolUse` runs `git-baseline.sh update` for a shell command and answers `{}`.
 
 **Rationale:** these are the events Claude Code's registration uses, under Antigravity's names.
+`init` at every model call would move the baseline to the current HEAD between two tool calls, and the check would then find no drift, so `init` runs once per turn, as Claude Code's `UserPromptSubmit` does.
 The probe shows the `errorMessage` route reaches the user.
+
+### Decision: DriftWarningBeforeEachModelCall
+
+**Chosen:** `git-baseline.sh check` runs at `PreInvocation` for each model call after the first of a turn, and the `additionalContext` it writes when HEAD has moved goes to the model as a `systemMessage` step in `injectSteps`.
+The adapter's `PreToolUse` hooks do not include the check, and an `allow` answer carries no message.
+
+**Rationale:** `git-baseline-drift` `DriftWarning` requires model-visible context before a mutating call.
+In the 2026-12-13 probes with `agy` 1.5.29 (`evidence/hook-probe.md`), neither a `systemMessage` step nor a `reason` beside a `PreToolUse` `allow` reached the model, and a `PreInvocation` hook's `systemMessage` step at `invocationNum` 1 and 2 did.
+Antigravity's guide says a `PostToolUse` answer can only replace a tool's result, which the hook never receives.
+The warning reaches the model after one tool call and before it chooses the next, so a call the model chooses after HEAD moves is preceded by the warning.
+HEAD that moves after the model chose a call and before that call runs is reported before the following model call, as Pi reports drift after the call.
+
+**Alternatives considered:**
+
+- A `systemMessage` step or a `reason` beside a `PreToolUse` `allow`: neither reached the model in the probe.
+- A `force_ask` while HEAD has moved: the user sees the warning and the model does not, and every write asks until a shell command advances the baseline.
+- A warning only at the first model call after a write: it drops warnings `DriftWarningPersistence` requires, and still cannot know the next call.
+
+The user decided on 2026-12-13 that `git-baseline-drift` `DriftWarning` gains an exception for Antigravity beside Pi's, and that `ReadDoesNotQualify` does not apply to Antigravity.
 
 ### Decision: ConfigurationFloorValues
 
-**Chosen:** `configuration-floor.toml` gains an `antigravity` harness that reads `~/.gemini/config/config.json` and reports `plugins.sentinel.enabled` set to `false`, once a probe shows that a disabled plugin's hooks do not run.
+**Chosen:** `configuration-floor.toml` gains an `antigravity` harness that reads `~/.gemini/config/config.json`, `~/.gemini/config/plugins.json`, and each project's `.agents/plugins.json`.
+It reports `plugins.sentinel.enabled` set to `false` in `config.json`, and an `exclude` entry in a `plugins.json` that names Sentinel's plugin folder.
+An `exclude` entry names a folder by its name, or, with a `/`, by the end of its path, as Antigravity's guide describes; a new value kind, `excluded-plugin`, reads it.
 No permission mode is reported: hooks ran under `--dangerously-skip-permissions`, and `force_ask` reached the user in the `auto` mode.
 
 **Rationale:** the floor reports only values with evidence of an effect on Sentinel (`agent-configuration-floor` `SettingsThatDefeatTheHooksAreReported`).
+The `disabled` probe (2026-12-11) showed that a disabled plugin's hooks do not run, and the `settings-switch` probe (2026-12-13) showed that a workspace `exclude` leaves the plugin unloaded.
+`--settings` takes no key that switches plugins or hooks off, so a session setting adds no value.
 A group's `"enabled": false` in Sentinel's own `hooks.json` is a write to the installed plugin, which the floor already guards.
+No existing kind reads a list that names a plugin: `setting` compares a whole value in one file, and `plugin-entry` reads a table keyed by plugin name.
+
+**Rejected:**
+
+- A `contains` field on `setting`: it changes a kind every harness uses, reads one file where Antigravity reads every `plugins.json`, and misses an entry that names Sentinel by path.
+- Leaving `exclude` unreported: `SettingsThatDefeatTheHooksAreReported` requires every value that stops the hooks, and the probe showed that `exclude` does.
+
+The user chose the `excluded-plugin` kind on 2026-12-13.
 
 ### Decision: GuardedPathData
 
 **Chosen:** `guarded-paths.toml` gains:
 
 - guarded: `~/.gemini/`;
-- enforcement floor: `~/.gemini/config/config.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/plugins/`, and `{repo}/**/` plus working-directory entries for `.agents/hooks.json`, `.agents/plugins/`, `.agents/mcp_config.json`, and `.gemini/config.json`;
+- enforcement floor: `~/.gemini/config/config.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/plugins/`, `~/.gemini/config/plugins.json`, and `{repo}/**/` plus working-directory entries for `.agents/hooks.json`, `.agents/plugins/`, `.agents/plugins.json`, `.agents/mcp_config.json`, and `.gemini/config.json`;
 - write-through: `~/.gemini/antigravity-cli/brain/`;
+- exec-through: `~/.gemini/config/skills/`, the built-in skills under `~/.gemini/antigravity-cli/builtin/` and `~/.gemini/antigravity/builtin/` (each with `skills/` and `contrib/skills/`), and `~/.gemini/config/plugins/*/skills/`;
 - block: `~/.mcp-auth/`.
 
+The skills roots follow `SkillsRootsAreRunnable`, as every other harness's do; the user decided this on 2026-12-11.
+Antigravity's own guide names `~/.gemini/config/` as its global customization root, and skills load from a root's `skills/` folder; the built-in and plugin paths are where `agy` 1.5.28 installed them on the probe machine.
+
 The installed plugin location `~/.gemini/config/plugins/` is also an install location for `guarded-surface` `InstalledEnforcementIsInTheFloor`.
+
+A workspace `.agents/plugins.json` whose `exclude` names a plugin switched that installed plugin's hooks off in the 2026-12-13 probe (`evidence/hook-probe.md`), so `PluginSwitchesAreInTheFloor` covers it.
+Antigravity's guide says it reads the file in every `.agents/` folder up to the project root and in `~/.gemini/config/`; the probe tested only the workspace's own `.agents/`.
 
 ## Architecture
 
@@ -162,16 +220,32 @@ Antigravity (App, IDE, agy, extensions)
 ## Risks
 
 - **The adapter fails before it can answer**, for example `uv` is missing or Python cannot start: Antigravity lets the call proceed.
-  Mitigation: the session-start check reports a missing `uv`; the user guide's limits page states the gap.
+  The session-start check cannot report a missing `uv`, because its hook also starts through `uv`.
+  Mitigation: the user guide's limits page states the gap and points to the prerequisites.
   `go-rewrite` removes the `uv` dependency.
 - **`agy` renames a tool**: the adapter refuses it until the vocabulary maps it.
   Mitigation: the refusal names the tool and the vocabulary file; the capture probe is rerun with `refresh-configuration-floor`.
 - **A workspace hook that runs after Sentinel's rewrites an allowed call with `overwrite`**: the call that runs is not the call Sentinel judged.
-  Mitigation: `.agents/hooks.json` and `.agents/plugins/` ask on write; a probe decides whether they move to a stricter class (open question in the proposal).
+  The probe shows that this happens: an installed plugin's hooks run first, and a workspace hook's `overwrite` takes effect.
+  Mitigation: a write to `.agents/hooks.json` or `.agents/plugins/` asks the user, as a write to the other project start-up files does (decided with the user, 2026-12-11).
 - **The App, the IDE, and the extensions differ from `agy`** in tool names or hook behavior: forum reports say IDE hooks sometimes do not fire.
   Mitigation: an IDE run of the probe before the change is verified; differences are recorded as limits.
 - **The root `hooks.json` is read by another harness** in a later build.
   Mitigation: the probe task for `RootRegistration`, and the conformance check that each registration routes only its harness's spellings.
+
+## Spec Changes
+
+- `guarded-surface` `PluginSwitchesAreInTheFloor`: the list of Antigravity's files gains `~/.gemini/config/plugins.json` and a project's `.agents/plugins.json`, and the requirement gains the scenario `AntigravityPluginListIsWritten`.
+  **Source:** the requirement's own statement, that the floor covers every file in which a harness reads whether a plugin is enabled, and the 2026-12-13 probe.
+  **Approved by user:** 2026-12-13
+
+- `git-baseline-drift` `DriftWarning`: an exception for Antigravity beside Pi's; `ReadDoesNotQualify` applies to agents other than Antigravity; the scenario `DriftBeforeTheNextModelCall` is added.
+  **Source:** the user's decision of 2026-12-13, from the `drift-routes` probe.
+  **Approved by user:** 2026-12-13
+
+- `cross-agent-capability-parity` `AdapterNormalizationIsTotal`: an adapter runs the shared hooks on a passthrough tool; `DeclaredPassthroughToolProceeds` covers arguments no universal check objects to, and the scenario `PassthroughToolIsScanned` is added.
+  **Source:** the user's decision of 2026-12-14, from a review finding that the requirement conflicted with `secret-access-blocking` `UniversalSecretScan`.
+  **Approved by user:** 2026-12-14
 
 ## Verification Waivers
 

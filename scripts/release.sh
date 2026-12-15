@@ -22,7 +22,7 @@ USAGE
 }
 
 readonly REPO_URL="https://github.com/ahgraber/sentinel-hooks"
-readonly PLUGIN_MANIFESTS=(plugins/sentinel/.claude-plugin/plugin.json plugins/sentinel/plugin.json package.json)
+readonly PLUGIN_MANIFESTS=(plugins/sentinel/.claude-plugin/plugin.json plugins/sentinel/.antigravity-plugin/plugin.json plugins/sentinel/plugin.json package.json)
 readonly PLUGIN_CATALOGS=(.claude-plugin/marketplace.json .agents/plugins/marketplace.json .github/plugin/marketplace.json)
 
 # Writes the jq filter's output over the file, through a temporary file in the same directory.

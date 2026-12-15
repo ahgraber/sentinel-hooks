@@ -85,6 +85,22 @@ def test_vocabulary_declares_each_harness_mapping() -> None:
         "subagent_command",
         "watchdog_diff",
     ]
+    # Validates: ToolNamesFromCapture. Only the names a capture of `agy` showed.
+    assert vocabulary["mappings"]["antigravity"] == {
+        "run_command": "Bash",
+        "read_file": "Read",
+        "write_file": "Write",
+        "edit_file": "Edit",
+    }
+    assert [entry["tool"] for entry in vocabulary["passthrough"]["antigravity"]["tools"]] == [
+        "call_mcp_tool",
+        "invoke_subagent",
+        "send_message",
+        "manage_subagents",
+        "define_subagent",
+        "generate_image",
+    ]
+    assert "antigravity" not in vocabulary["refused"]
 
 
 def test_vocabulary_loader_exposes_groups_mappings_and_ask_support() -> None:
@@ -105,6 +121,8 @@ def test_vocabulary_loader_exposes_groups_mappings_and_ask_support() -> None:
     assert vocabulary.is_passthrough("copilot", "edit_files") is False
     assert vocabulary.normalize("copilot", "edit_files") is None
     assert "edit_files" in vocabulary.refused["copilot"]
+    assert vocabulary.supports_ask("antigravity", "Read") is True
+    assert vocabulary.supports_ask("antigravity", "Edit") is False
 
 
 def test_hook_tool_sets_come_from_the_declaration() -> None:
@@ -315,6 +333,7 @@ def test_shared_hooks_hold_no_private_tool_vocabulary() -> None:
         HOOKS_DIR / "hook_response.py",
         PLUGIN_DIR / "harnesses" / "copilot" / "copilot-vscode-hook-adapter.py",
         PLUGIN_DIR / "harnesses" / "pi" / "hook-dispatch.py",
+        PLUGIN_DIR / "harnesses" / "antigravity" / "antigravity-hook-adapter.py",
     )
 
     findings = {path.name: names for path in consumers if (names := _private_tool_vocabulary(path, canonical_tools))}

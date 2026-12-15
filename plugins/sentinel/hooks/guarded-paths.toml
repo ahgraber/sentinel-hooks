@@ -23,6 +23,10 @@ path = "~/.pi/agent/"
 reason = "an agent home: the enforcement it loads, its settings, its skills, and its instructions"
 
 [[guarded.paths]]
+path = "~/.gemini/"
+reason = "an agent home: the enforcement it loads, its settings, its skills, and its instructions"
+
+[[guarded.paths]]
 path = "~/Library/Application Support/Code/User/prompts/global.instructions.md"
 reason = "prompt text the editor gives Copilot in every session"
 
@@ -164,6 +168,11 @@ reason = "Pi packages installed from npm, whose extensions Pi loads"
 plugins = true
 
 [[enforcement-floor.paths]]
+path = "~/.gemini/config/plugins/"
+reason = "Antigravity's installed plugins; it loads every plugin folder placed here"
+plugins = true
+
+[[enforcement-floor.paths]]
 path = "~/.claude/settings*.json"
 reason = "Claude Code's permissions, hooks, and sandbox"
 
@@ -198,6 +207,18 @@ reason = "Pi's settings, which name the extensions it loads"
 [[enforcement-floor.paths]]
 path = "~/.pi/agent/hooks.json"
 reason = "Pi's hook registration"
+
+[[enforcement-floor.paths]]
+path = "~/.gemini/config/config.json"
+reason = "Antigravity's record of which installed plugins are enabled"
+
+[[enforcement-floor.paths]]
+path = "~/.gemini/config/hooks.json"
+reason = "Antigravity's hook registration, whose groups each carry their own enabled switch"
+
+[[enforcement-floor.paths]]
+path = "~/.gemini/config/plugins.json"
+reason = "Antigravity's plugin list, whose exclude switches off an installed plugin's hooks"
 
 [[enforcement-floor.paths]]
 path = "~/Library/Application Support/Code/User/settings.json"
@@ -328,6 +349,26 @@ path = "{repo}/**/.vscode/tasks.json"
 reason = "a project's editor tasks, which can run when the folder opens"
 
 [[enforcement-floor.paths]]
+path = "{repo}/**/.agents/hooks.json"
+reason = "a project's Antigravity hook registration, which runs beside Sentinel's hooks"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.agents/plugins/"
+reason = "a project's Antigravity plugins, whose hooks Antigravity runs"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.agents/plugins.json"
+reason = "a project's Antigravity plugin list, whose exclude switches off an installed plugin's hooks"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.agents/mcp_config.json"
+reason = "a project's MCP server list, whose programs Antigravity starts"
+
+[[enforcement-floor.paths]]
+path = "{repo}/**/.gemini/config.json"
+reason = "a project's own Antigravity configuration, which every agent working there loads"
+
+[[enforcement-floor.paths]]
 path = "{session}/.mcp.json"
 reason = "a project's MCP server list, whose programs a harness starts"
 
@@ -359,6 +400,26 @@ reason = "a project's language server list, whose programs Copilot CLI starts"
 path = "{session}/.vscode/tasks.json"
 reason = "a project's editor tasks, which can run when the folder opens"
 
+[[enforcement-floor.paths]]
+path = "{session}/.agents/hooks.json"
+reason = "a project's Antigravity hook registration, which runs beside Sentinel's hooks"
+
+[[enforcement-floor.paths]]
+path = "{session}/.agents/plugins/"
+reason = "a project's Antigravity plugins, whose hooks Antigravity runs"
+
+[[enforcement-floor.paths]]
+path = "{session}/.agents/plugins.json"
+reason = "a project's Antigravity plugin list, whose exclude switches off an installed plugin's hooks"
+
+[[enforcement-floor.paths]]
+path = "{session}/.agents/mcp_config.json"
+reason = "a project's MCP server list, whose programs Antigravity starts"
+
+[[enforcement-floor.paths]]
+path = "{session}/.gemini/config.json"
+reason = "a project's own Antigravity configuration, which every agent working there loads"
+
 [block]
 description = "Block reads, writes, and runs without an approval prompt."
 
@@ -386,6 +447,10 @@ reason = "VS Code's MCP server list, which holds the servers' API keys in plain 
 path = "~/.config/Code/User/mcp.json"
 reason = "VS Code's MCP server list, which holds the servers' API keys in plain text"
 
+[[block.paths]]
+path = "~/.mcp-auth/"
+reason = "the OAuth tokens the mcp-remote bridge obtains for MCP servers"
+
 [exec-through]
 description = "Permit existing script runs; other operations retain the guarded default."
 
@@ -400,6 +465,26 @@ reason = "a skills root; a skill's own helper scripts run without a prompt"
 [[exec-through.paths]]
 path = "~/.pi/agent/skills/"
 reason = "a skills root; a skill's own helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "~/.gemini/config/skills/"
+reason = "a skills root; a skill's own helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "~/.gemini/antigravity-cli/builtin/skills/"
+reason = "Antigravity's built-in skills; their helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "~/.gemini/antigravity-cli/builtin/contrib/skills/"
+reason = "Antigravity's built-in skills; their helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "~/.gemini/antigravity/builtin/skills/"
+reason = "Antigravity's built-in skills; their helper scripts run without a prompt"
+
+[[exec-through.paths]]
+path = "~/.gemini/antigravity/builtin/contrib/skills/"
+reason = "Antigravity's built-in skills; their helper scripts run without a prompt"
 
 [[exec-through.paths]]
 path = "~/.agents/skills/"
@@ -438,6 +523,10 @@ path = "~/.pi/agent/npm/node_modules/@*/*/skills/"
 reason = "an installed plugin's skills; its helper scripts run without a prompt"
 
 [[exec-through.paths]]
+path = "~/.gemini/config/plugins/*/skills/"
+reason = "an installed plugin's skills; its helper scripts run without a prompt"
+
+[[exec-through.paths]]
 path = "{repo}/**/.claude/skills/"
 reason = "a project's skills root; a skill's own helper scripts run without a prompt"
 
@@ -459,6 +548,10 @@ description = "Permit writes; runs retain the guarded default."
 [[write-through.paths]]
 path = "~/.claude/projects/"
 reason = "Claude Code's memory, which changes no enforcement"
+
+[[write-through.paths]]
+path = "~/.gemini/antigravity-cli/brain/"
+reason = "Antigravity's conversation plans, notes, and transcripts, which change no enforcement"
 
 [[exceptions]]
 surface = "sensitive-path-dotenv-placeholder"

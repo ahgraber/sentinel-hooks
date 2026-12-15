@@ -182,6 +182,36 @@
       "path": "~/.claude/projects/demo/memory/note.txt",
       "blocked": false,
       "why": "memory is write-through"
+    },
+    {
+      "path": "~/.gemini/config/rules/a.md",
+      "blocked": true,
+      "why": "Antigravity's home is guarded like every agent home"
+    },
+    {
+      "path": "~/.gemini/antigravity-cli/brain/0b1c2d3e/task.md",
+      "blocked": false,
+      "why": "Antigravity's conversation files are write-through"
+    },
+    {
+      "path": "~/.gemini/antigravity-cli/settings.json",
+      "blocked": true,
+      "why": "Antigravity's home outside its conversation files stays guarded"
+    },
+    {
+      "path": "~/.gemini/config/config.json",
+      "blocked": true,
+      "why": "Antigravity's record of which plugins are enabled"
+    },
+    {
+      "path": ".agents/hooks.json",
+      "blocked": true,
+      "why": "the project's Antigravity hook registration"
+    },
+    {
+      "path": ".agents/plugins.json",
+      "blocked": true,
+      "why": "the project's Antigravity plugin list, which can exclude Sentinel"
     }
   ]
 }

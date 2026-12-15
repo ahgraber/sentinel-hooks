@@ -17,15 +17,9 @@ import subprocess
 
 from hermetic import REPO_ROOT
 import pytest
+from test_plugin_manifests import CATALOGS, MANIFESTS
 
-PLUGIN_FILES = (
-    "plugins/sentinel/.claude-plugin/plugin.json",
-    "plugins/sentinel/plugin.json",
-    "package.json",
-    ".claude-plugin/marketplace.json",
-    ".agents/plugins/marketplace.json",
-    ".github/plugin/marketplace.json",
-)
+PLUGIN_FILES = (*MANIFESTS, *CATALOGS)
 PI_FILES = ("extensions/pi/package.json",)
 COPIED = (
     "scripts/release.sh",

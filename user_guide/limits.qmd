@@ -49,6 +49,9 @@ Where an agent cannot do what the policy requires, Sentinel takes the safer resu
 - Copilot CLI cannot show a question in a session started with `-p` or in autopilot mode, so it refuses those actions.
 - In Copilot CLI's assisted mode, a model can answer Sentinel's questions in your place.
   Sentinel cannot prevent this, but the session-start report warns when your settings allow it.
+- Antigravity can show a question only before a shell command, a file read, or a write of a whole file, so Sentinel refuses an edit to part of a file, an MCP tool call, or another action it would otherwise ask you about.
+- Antigravity lets every action through when Sentinel's hooks cannot start, for example when `uv` is missing, and then shows no session-start report.
+  Check the [prerequisites](install.qmd#prerequisites) before you use Antigravity, and follow [your first session](first-session.qmd) to see Sentinel respond.
 
 If your work often needs actions that Sentinel asks about, use an agent that can show you the question.
 

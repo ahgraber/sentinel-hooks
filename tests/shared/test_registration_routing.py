@@ -9,14 +9,22 @@ reads; a hook that reads no group, such as a shell script, is not judged here.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-import importlib.util
 import json
 from pathlib import Path
 import re
 import tomllib
 
 import pytest
-from test_capability_coverage import HARNESSES_ROOT, HOOKS_ROOT, REGISTRATIONS, RUN_BY, SCRIPT_NAME_RE, hooks_run
+from test_capability_coverage import (
+    HARNESSES_ROOT,
+    HOOKS_ROOT,
+    PLUGIN_ROOT,
+    REGISTRATIONS,
+    RUN_BY,
+    SCRIPT_NAME_RE,
+    hooks_run,
+    load_module,
+)
 
 GROUP_READ_RE = re.compile(r'TOOL_VOCABULARY\.group\("([\w-]+)"\)')
 VOCABULARY = tomllib.loads((HOOKS_ROOT / "tool-vocabulary.toml").read_text())
@@ -24,22 +32,31 @@ VOCABULARY = tomllib.loads((HOOKS_ROOT / "tool-vocabulary.toml").read_text())
 
 def _copilot_scopes() -> Mapping[tuple[str, ...], str]:
     adapter = HARNESSES_ROOT / "copilot" / "copilot-vscode-hook-adapter.py"
-    spec = importlib.util.spec_from_file_location("copilot_adapter", adapter)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.HOOK_SCOPES
+    return load_module("copilot_adapter", adapter).HOOK_SCOPES
 
 
 def harness_of(registration: Path) -> str:
     """Name the harness a shipped registration is written for."""
-    return "copilot" if "com.github.copilot" in registration.parts else registration.parent.name
+    if "com.github.copilot" in registration.parts:
+        return "copilot"
+    if registration.parent == PLUGIN_ROOT:
+        return "antigravity"
+    return registration.parent.name
+
+
+def _event_tables(registration: Path) -> list[Mapping]:
+    """Return the registration's tables of events: one under `hooks`, or one per named group in Antigravity's format."""
+    data = json.loads(registration.read_text())
+    return [data["hooks"]] if "hooks" in data else list(data.values())
 
 
 def _routes(registration: Path) -> Iterator[tuple[str | None, str]]:
     """Yield each `PreToolUse` command with the matcher that selects its calls, or `None` for every call."""
-    for entry in json.loads(registration.read_text())["hooks"].get("PreToolUse", ()):
-        for handler in entry.get("hooks", (entry,)):
-            yield entry.get("matcher"), handler["command"]
+    for events in _event_tables(registration):
+        for entry in events.get("PreToolUse", ()):
+            matcher = entry.get("matcher")
+            for handler in entry.get("hooks", (entry,)):
+                yield (None if matcher in ("", "*") else matcher), handler["command"]
 
 
 def routing_errors(

@@ -26,11 +26,13 @@ COPILOT = "copilot"
 UNKNOWN = "unknown"
 
 REPO_SOURCE = ".codex/rules/default.rules"
+MCP_BRIDGE_FILE = "~/.mcp-auth/mcp-remote-0.1.37/1a2b3c_client_info.json"
 CREDENTIAL_PATHS = (
     "~/.claude.json",
     "~/.claude/.credentials.json",
     "~/.codex/auth.json",
     "~/.pi/agent/auth.json",
+    MCP_BRIDGE_FILE,
 )
 
 
@@ -42,14 +44,19 @@ class GateResult:
 
 
 def run_gate(
-    tool_name: str, tool_input: dict, agent: str, home: str | None = None, cwd: str | None = str(REPO_ROOT)
+    tool_name: str,
+    tool_input: dict,
+    agent: str,
+    home: str | None = None,
+    cwd: str | None = str(REPO_ROOT),
+    hook: Path = HOOK,
 ) -> GateResult:
     """Run the hook as `agent` would invoke it: Claude Code by the transcript
     path its payloads carry, the others by the declaration their adapters set.
 
     `home` substitutes the home directory the hook expands `~` against, so a
     case that needs files on disk can build them. `cwd` is the working
-    directory the payload supplies; `None` omits it.
+    directory the payload supplies; `None` omits it. `hook` is the hook file to run.
     """
     payload: dict = {"tool_name": tool_name, "tool_input": tool_input}
     if cwd is not None:
@@ -64,7 +71,7 @@ def run_gate(
         env["AI_HOOK_AGENT"] = agent
 
     result = subprocess.run(
-        ["python3", str(HOOK)],
+        ["python3", str(hook)],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -102,6 +109,10 @@ def ask_reason(result: GateResult) -> str:
     output = json.loads(result.stdout)["hookSpecificOutput"]
     assert output["permissionDecision"] == "ask"
     return output["permissionDecisionReason"]
+
+
+def assert_allowed(result: GateResult) -> None:
+    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")
 
 
 def assert_refused(result: GateResult, substring: str = "") -> None:
@@ -151,6 +162,10 @@ class TestCredentialClass:
     def test_mixed_class_command_refuses(self, credential: str) -> None:
         """The most restrictive class wins, even where the agent could prompt."""
         assert_refused(bash(f"cat {REPO_SOURCE} {credential}", CLAUDE), Path(credential).name)
+
+    def test_a_bridge_token_copied_to_the_project_is_refused(self) -> None:
+        """Validates: BridgeTokenRead."""
+        assert_refused(bash(f"cp {MCP_BRIDGE_FILE} .", CLAUDE), Path(MCP_BRIDGE_FILE).name)
 
 
 class TestSpellingReachesTheGate:
@@ -333,10 +348,7 @@ class TestGuardedLocationReads:
     @pytest.mark.parametrize("command", READS, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_a_recognized_read_proceeds_under_every_agent(self, command: str, agent: str) -> None:
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
     @pytest.mark.parametrize("command", NOT_READS, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, COPILOT])
@@ -437,10 +449,7 @@ class TestOnlySegmentsNamingAGuardedPathAreJudged:
     @pytest.mark.parametrize("command", UNJUDGED_BESIDE_A_READ, ids=lambda c: c[:44])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_an_unrelated_segment_does_not_gate_the_command(self, command: str, agent: str) -> None:
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
     @pytest.mark.parametrize("command", JUDGED_BESIDE_A_READ, ids=lambda c: c[:44])
     def test_a_segment_reaching_a_guarded_path_still_gates(self, command: str) -> None:
@@ -644,10 +653,7 @@ class TestInstallingDeferredCodeTakesNoReadCarveOut:
     @pytest.mark.parametrize("command", INSTALLS_NOTHING, ids=lambda c: c[:44])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_listing_or_resetting_handlers_keeps_the_carve_out(self, command: str, agent: str) -> None:
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
 
 # Absolute, unlike the named-path cases above. An ancestor carries no
@@ -750,10 +756,7 @@ class TestDestructiveOperationsOnAnAncestor:
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_reading_or_adding_beneath_an_ancestor_proceeds(self, command: str, agent: str) -> None:
         """Only taking the directory away is asked about, not working inside it."""
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
 
 # With no working directory in the payload, a relative operand may name any
@@ -794,10 +797,7 @@ class TestRelativeOperandWithoutAWorkingDirectory:
     @pytest.mark.parametrize("command", NAMES_EVERY_DESTROYED_OPERAND_ABSOLUTELY, ids=lambda c: c[:44])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX])
     def test_absolute_or_unharmed_operands_proceed(self, command: str, agent: str) -> None:
-        result = bash(command, agent, cwd=None)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent, cwd=None))
 
     @pytest.mark.parametrize("command", ["cd - && rm -rf ai", "cd $TARGET && rm -rf ai", "popd && rm -rf ai"])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX])
@@ -811,10 +811,7 @@ class TestRelativeOperandWithoutAWorkingDirectory:
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX])
     def test_a_supplied_directory_decides_where_it_leads(self, agent: str) -> None:
         """Resolved against a directory outside the repository, the same spelling is not an ancestor."""
-        result = bash("rm -r plugins/sentinel", agent, cwd="/tmp")
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash("rm -r plugins/sentinel", agent, cwd="/tmp"))
 
 
 HARNESS_COMMANDS = TOOL_VOCABULARY.harness_commands
@@ -893,7 +890,14 @@ class TestPluginMaintenanceReachesTheUser:
 
     @pytest.mark.parametrize(
         "command",
-        ["claude plugin list", "codex plugin list", "copilot plugin list", "pi list", "copilot config model"],
+        [
+            "claude plugin list",
+            "codex plugin list",
+            "copilot plugin list",
+            "pi list",
+            "copilot config model",
+            "agy plugin list",
+        ],
     )
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX])
     def test_listing_or_inspecting_proceeds(self, command: str, agent: str) -> None:
@@ -1162,10 +1166,7 @@ class TestAgentHomeReadsProceed:
     @pytest.mark.parametrize("command", AGENT_HOME_READS, ids=lambda c: c[:44])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_a_recognized_read_proceeds_under_every_agent(self, command: str, agent: str) -> None:
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
     @pytest.mark.parametrize("command", AGENT_HOME_WRITES, ids=lambda c: c[:44])
     def test_a_write_route_still_asks_under_claude(self, command: str) -> None:
@@ -1224,10 +1225,7 @@ class TestAgentModuleTreeReadsProceed:
     @pytest.mark.parametrize("command", MODULE_TREE_READS, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_a_recognized_read_proceeds_under_every_agent(self, command: str, agent: str) -> None:
-        result = bash(command, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent))
 
     @pytest.mark.parametrize("command", MODULE_TREE_WRITES, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, COPILOT])
@@ -1263,15 +1261,6 @@ class TestAgentModuleTreeReadsProceed:
         assert result.exit_code == 0
         assert result.stderr == ""
 
-    @pytest.mark.parametrize(
-        "command",
-        ["cat ~/.claude/settings.json", "cat ~/.codex/config.toml"],
-        ids=lambda c: c[:40],
-    )
-    def test_reading_deployed_user_settings_proceeds(self, command: str) -> None:
-        # User settings sources are guarded and readable.
-        assert_allowed(bash(command, CLAUDE))
-
 
 INSTRUCTION_MARKDOWN = "plugins/sentinel/hooks/instructions/00-response-style.md"
 
@@ -1294,10 +1283,7 @@ class TestPatchIsJudgedByItsTargets:
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_content_naming_a_guarded_path_proceeds(self, agent: str) -> None:
         body = add_file("docs/incident.md", *PROSE_NAMING_GUARDED_PATHS)
-        result = patch(body, agent)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(patch(body, agent))
 
     @pytest.mark.parametrize(
         "header",
@@ -1324,9 +1310,10 @@ class TestPatchIsJudgedByItsTargets:
         )
         assert ask_reason(patch(body, CLAUDE))
 
-    def test_a_credential_target_refuses_on_every_agent(self) -> None:
+    @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
+    def test_a_credential_target_refuses_on_every_agent(self, agent: str) -> None:
         for credential in CREDENTIAL_PATHS:
-            assert_refused(patch(add_file(credential, "{}"), CLAUDE), "credential")
+            assert_refused(patch(add_file(credential, "{}"), agent), "credential")
 
     def test_instruction_markdown_refuses_without_a_prompt(self) -> None:
         result = patch(add_file(INSTRUCTION_MARKDOWN, "## Heading"), CODEX)
@@ -1390,10 +1377,7 @@ class TestExecThroughCarveOut:
     @pytest.mark.parametrize("command", RUNS, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, CODEX, COPILOT, UNKNOWN])
     def test_a_recognized_run_proceeds_under_every_agent(self, command: str, agent: str, skills_home: str) -> None:
-        result = bash(command, agent, skills_home)
-        assert result.exit_code == 0
-        assert result.stdout == ""
-        assert result.stderr == ""
+        assert_allowed(bash(command, agent, skills_home))
 
     @pytest.mark.parametrize("command", NOT_RUNS, ids=lambda c: c[:40])
     @pytest.mark.parametrize("agent", [CLAUDE, COPILOT])
@@ -1467,24 +1451,7 @@ class TestExecThroughIsItsOwnClass:
     @staticmethod
     def _judge(split: tuple[Path, str], command: str) -> GateResult:
         hook, home = split
-        env = {**os.environ, "HOME": home}
-        env.pop("AI_HOOK_AGENT", None)
-        result = subprocess.run(
-            ["python3", str(hook)],
-            input=json.dumps(
-                {
-                    "tool_name": "Bash",
-                    "tool_input": {"command": command},
-                    "transcript_path": "/tmp/transcript.jsonl",
-                }
-            ),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            env=env,
-        )
-        return GateResult(result.returncode, result.stdout, result.stderr)
+        return run_gate("Bash", {"command": command}, CLAUDE, home, cwd=None, hook=hook)
 
     def test_a_run_under_an_exec_through_location_proceeds(self, split) -> None:
         result = self._judge(split, "bash ~/.example/runnable/run.sh")
@@ -1529,9 +1496,6 @@ class TestReaderHint:
         reason = ask_reason(bash(f"sed -n '1,5p' {SKILL_FILE}", CLAUDE))
         assert "would modify" not in reason
 
-    def test_a_guarded_settings_read_proceeds(self) -> None:
-        assert_allowed(bash("cat ~/.claude/settings.json", CLAUDE))
-
     def test_the_guidance_reaches_an_agent_that_cannot_prompt(self) -> None:
         assert_refused(bash(f"sed -n '1,5p' {SKILL_FILE}", CODEX), "may write to")
 
@@ -1544,7 +1508,3 @@ class TestAskReasonContract:
         assert "settings.json" in reason
         assert "enforcement" in reason.lower()
         assert "guardrail" in reason.lower()
-
-
-def assert_allowed(result: GateResult) -> None:
-    assert (result.exit_code, result.stdout, result.stderr) == (0, "", "")

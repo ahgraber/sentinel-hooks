@@ -10,10 +10,10 @@ default:
 
 # Run a test set, e.g. `just test trust-store`:
 #   all (default)                          every suite
-#   shared, claude, codex, copilot, pi    one suite
+#   shared, claude, codex, copilot, pi, antigravity    one suite
 #   trust-store                           trust-store and exception-table tests, with the placeholder and name-heuristic tests they share code with
 #   paths                                 every path-rule test: sensitive and guarded paths, the manifest, and user policy
-[doc("Run a test set: all (default), shared, claude, codex, copilot, pi, trust-store, or paths")]
+[doc("Run a test set: all (default), shared, claude, codex, copilot, pi, antigravity, trust-store, or paths")]
 test set="all":
     #!/usr/bin/env bash
     set -uo pipefail
@@ -29,8 +29,8 @@ test set="all":
     }
     case "{{ set }}" in
       all)
-        for app in shared claude codex copilot pi; do run "${app}" scripts/apps-test.sh "${app}"; done ;;
-      shared | claude | codex | copilot | pi)
+        for app in shared claude codex copilot pi antigravity; do run "${app}" scripts/apps-test.sh "${app}"; done ;;
+      shared | claude | codex | copilot | pi | antigravity)
         run "{{ set }}" scripts/apps-test.sh "{{ set }}" ;;
       trust-store)
         run trust-store uv run --locked pytest -q tests/shared/test_trust_store_*.py tests/shared/test_exception_table.py \
@@ -40,7 +40,7 @@ test set="all":
           tests/shared/test_trust_store_*.py tests/shared/test_exception_table.py tests/shared/test_dotenv_placeholders.py \
           tests/shared/test_user_policy*.py ;;
       *)
-        echo "unknown test set '{{ set }}': use all, shared, claude, codex, copilot, pi, trust-store, or paths" >&2
+        echo "unknown test set '{{ set }}': use all, shared, claude, codex, copilot, pi, antigravity, trust-store, or paths" >&2
         exit 2 ;;
     esac
     # The summary is the last thing printed, so it can be copied in one piece.
