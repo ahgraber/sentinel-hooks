@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse each Pi tool call when Sentinel's shared hook files cannot load or a hook's answer cannot be read.
+- Ask before a Pi MCP tool call, or another call Sentinel does not otherwise judge, that holds a credential.
 - Read a variable that a command sets as its value, so `SK=~/.claude/skills/review; cat $SK/SKILL.md` proceeds with no question.
 - Judge a credential read, a guarded write, or a removal through such a variable as if the path were written out.
 - Follow a `cd` that stands after a redirection.

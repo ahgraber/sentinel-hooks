@@ -55,7 +55,7 @@ CAPABILITIES: Mapping[str, Capability] = {
         "harness",
         ("pi/runner.ts", "pi/decode.ts", "pi/combine.ts"),
     ),
-    "hook-interface": Capability("mechanism", ("hook_response.py",)),
+    "hook-interface": Capability("mechanism", ("hook_response.py", "hook_dispatch.py")),
     "hook-registration": Capability("harness", ("pi/registration.ts", "pi/matcher.ts")),
     "hook-tampering-blocking": Capability("enforcement", ("block-hook-tampering.py",)),
     "path-matching": Capability("mechanism", ("guarded_paths.py",)),
@@ -126,7 +126,7 @@ def hook_coverage_errors(
 
 
 def _pi_dispatched_hooks() -> tuple[str, ...]:
-    spec = importlib.util.spec_from_file_location("hook_dispatch", HARNESSES_ROOT / "pi" / "hook-dispatch.py")
+    spec = importlib.util.spec_from_file_location("hook_dispatch", HOOKS_ROOT / "hook_dispatch.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.PYTHON_HOOKS

@@ -31,6 +31,8 @@ HOOK_NAMES = ("block-sensitive-paths.py", "block-hook-tampering.py", "block-dest
 ALLOW = "import sys\nsys.exit(0)\n"
 WARN = "import sys\nsys.stderr.write('lint unavailable')\nsys.exit(1)\n"
 CRASH = "raise RuntimeError('broken import')\n"
+# A GitHub token in the shape the credential scan detects, split so no scanner reads this file as holding one.
+TOKEN = "ghp_" + "R7kq2Lm9Xv4Bn8Tw3Yc6Pd1Hs5Jf0Ga2Ke7Q"
 
 
 def ask(reason: str) -> str:
@@ -132,9 +134,17 @@ class TestFailsClosed:
             "import sys\nsys.exit('bad state')\n",
             "import sys\nsys.exit(3)\n",
             "print('{ not json')\n",
+            "print('checked')\n",
             "print('{\"continue\": 1e400}')\n",
         ],
-        ids=["crash", "exit with text", "exit 3", "reply that does not parse", "reply outside the range of a double"],
+        ids=[
+            "crash",
+            "exit with text",
+            "exit 3",
+            "reply that does not parse",
+            "reply that is not json",
+            "reply outside the range of a double",
+        ],
     )
     def test_a_hook_that_fails_refuses_the_call(self, dispatcher, stand_ins, body) -> None:
         verdict = dispatcher.dispatch(WRITE, stand_ins(ALLOW, body))
@@ -156,6 +166,16 @@ class TestFailsClosed:
     def test_a_payload_that_does_not_parse_is_refused(self, dispatcher, monkeypatch) -> None:
         monkeypatch.setattr("sys.stdin", io.StringIO("{ not json"))
         assert dispatcher.main() == 2
+
+    @pytest.mark.parametrize("module", ["hook_dispatch.py", "json_records.py"])
+    def test_a_shared_module_that_does_not_load_exits_2_not_1(self, tmp_path, module) -> None:
+        dispatcher = _dispatcher_beside_rules(tmp_path, (SHARED_HOOKS / RULES_NAME).read_text())
+        (dispatcher.parents[2] / "hooks" / module).write_text("raise RuntimeError('broken install')\n")
+        result = subprocess.run(
+            [sys.executable, str(dispatcher)], input=json.dumps(WRITE), capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 2, result.stderr
+        assert "broken install" in result.stderr
 
 
 class TestAnswer:
@@ -205,9 +225,10 @@ class TestNormalize:
         normalized = dispatcher.normalize({"tool_name": "bash", "tool_input": {"command": "ls"}})
         assert (normalized["tool_name"], normalized["tool_input"]) == ("Bash", {"command": "ls"})
 
-    def test_a_passthrough_tool_is_not_judged(self, dispatcher) -> None:
-        """Validates: DeclaredPassthroughToolProceeds on Pi."""
-        assert dispatcher.normalize({"tool_name": "find", "tool_input": {"pattern": "x"}}) is None
+    def test_a_passthrough_tool_reaches_the_hooks_under_its_own_name(self, dispatcher) -> None:
+        """Validates: DeclaredPassthroughToolProceeds on Pi. The hooks that read every call still scan it."""
+        payload = {"tool_name": "find", "tool_input": {"pattern": "x"}}
+        assert dispatcher.normalize(payload) == payload
 
     @pytest.mark.parametrize("tool_name", ["futureTool", "", None])
     def test_an_unmapped_tool_is_refused(self, dispatcher, tool_name) -> None:
@@ -320,6 +341,16 @@ class TestSharedHooks:
             {"tool_name": "grep", "cwd": str(tmp_path), "tool_input": {"pattern": "hello", "path": "notes.md"}}
         )
         assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+    def test_an_ordinary_mcp_call_is_allowed(self) -> None:
+        result = run_dispatcher({"tool_name": "mcp__github__create_issue", "tool_input": {"body": "weather"}})
+        assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+    def test_a_credential_in_an_mcp_call_reaches_the_runner_as_an_ask(self) -> None:
+        """Validates: PassthroughToolIsScanned on Pi."""
+        result = run_dispatcher({"tool_name": "mcp__github__create_issue", "tool_input": {"body": f"token {TOKEN}"}})
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "ask"
 
     def test_an_unmapped_tool_is_refused_with_the_stop_form(self) -> None:
         result = run_dispatcher({"tool_name": "futureTool", "tool_input": {}})
