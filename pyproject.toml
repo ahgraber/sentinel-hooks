@@ -19,3 +19,7 @@ docs = ["great-docs", "quarto-cli"]
 
 [tool.uv]
 package = false
+# Skip distributions uploaded in the last 3 days, so a compromised release has time to be
+# found and pulled. Set here, not only in user config, so every machine (CI included)
+# resolves with the same options that uv.lock records.
+exclude-newer = "3 days"

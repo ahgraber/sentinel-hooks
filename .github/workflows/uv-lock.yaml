@@ -1,0 +1,36 @@
+---
+# Fails when uv.lock does not match pyproject.toml as CI resolves it.
+# The docs build runs `uv run --locked` only on release tags, so without this check a
+# stale lockfile surfaces first when a release publishes the site.
+# It runs on every PR, not only on lockfile changes, because a change to uv itself
+# can also make the lockfile stale.
+name: "uv-lock"
+
+on: # yamllint disable-line rule:truthy
+  pull_request:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  uv-lock:
+    name: uv-lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check that uv.lock is up to date
+        run: uv lock --check
