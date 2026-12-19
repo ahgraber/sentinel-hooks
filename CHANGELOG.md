@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Install Sentinel in Google Antigravity, which runs the same hooks and policy as the other agents.
@@ -55,4 +57,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [0.1.0]: https://github.com/ahgraber/sentinel-hooks/releases/tag/plugin-v0.1.0
 [0.1.1]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.0...plugin-v0.1.1
-[unreleased]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.1...HEAD
+[0.2.0]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.1.1...plugin-v0.2.0
+[unreleased]: https://github.com/ahgraber/sentinel-hooks/compare/plugin-v0.2.0...HEAD
