@@ -99,6 +99,9 @@ def test_vocabulary_declares_each_harness_mapping() -> None:
         "manage_subagents",
         "define_subagent",
         "generate_image",
+        "update_steps",
+        "update_focus",
+        "manage_task",
     ]
     assert "antigravity" not in vocabulary["refused"]
 

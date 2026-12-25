@@ -720,6 +720,19 @@ reason = "defines a subagent for the session, saved only in the conversation's t
 tool = "generate_image"
 reason = "generates an image from a prompt into the conversation's folder under `~/.gemini/antigravity-cli/brain/`"
 
+# Read from the tool schemas in agy 1.5.29.
+[[passthrough.antigravity.tools]]
+tool = "update_steps"
+reason = "updates the checklist of the agent's steps that the user sees"
+
+[[passthrough.antigravity.tools]]
+tool = "update_focus"
+reason = "updates the phrase that tells the user what the agent is working on"
+
+[[passthrough.antigravity.tools]]
+tool = "manage_task"
+reason = "less secure, unchecked: lists, checks, or stops a background command, or with `send_input` sends text to its stdin"
+
 [refused.claude]
 
 [[refused.claude.tools]]
