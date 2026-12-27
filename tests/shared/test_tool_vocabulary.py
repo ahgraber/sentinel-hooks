@@ -102,6 +102,7 @@ def test_vocabulary_declares_each_harness_mapping() -> None:
         "update_steps",
         "update_focus",
         "manage_task",
+        "search_web",
     ]
     assert "antigravity" not in vocabulary["refused"]
 

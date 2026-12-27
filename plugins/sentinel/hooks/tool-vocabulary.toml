@@ -733,6 +733,10 @@ reason = "updates the phrase that tells the user what the agent is working on"
 tool = "manage_task"
 reason = "less secure, unchecked: lists, checks, or stops a background command, or with `send_input` sends text to its stdin"
 
+[[passthrough.antigravity.tools]]
+tool = "search_web"
+reason = "runs a web search"
+
 [refused.claude]
 
 [[refused.claude.tools]]
